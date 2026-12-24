@@ -1,16 +1,26 @@
 param(
-    [Parameter(Mandatory=$true)][string]$DecoderSource,
     [Parameter(Mandatory=$true)][string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$decoder = (Resolve-Path -LiteralPath $DecoderSource).Path
 $work = Join-Path $env:RUNNER_TEMP ("dualsky-package-" + [Guid]::NewGuid().ToString('N'))
 $stage = Join-Path $work 'stage'
 $driverDir = Join-Path $work 'rtlsdr'
 $release = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $output = $release.FullName
 New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'decoder'), (Join-Path $stage 'python'), (Join-Path $stage 'licenses'), (Join-Path $stage 'installer') | Out-Null
+# The native binary is the exact successful artifact from the private decoder
+# repository's CI. This repository has no token for cross-repository checkout.
+$nativeZip = Join-Path $PSScriptRoot 'vendor/DualSky1090-Win32-prototype.zip'
+$sourceZip = Join-Path $PSScriptRoot 'vendor/DualSky1090-source.zip'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeZip).Hash.ToLowerInvariant() -ne '30b26640487bf7446892732669a4c13e9d38bfb50f34ec2f280808bac8bb07e6') { throw 'Native artifact checksum mismatch' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceZip).Hash.ToLowerInvariant() -ne '3dcba976a00ff11d2914018c7a1b2df94109b3820bbe0bd9f45b12a61e85d09c') { throw 'Decoder source snapshot checksum mismatch' }
+Expand-Archive -LiteralPath $nativeZip -DestinationPath (Join-Path $work 'native')
+Expand-Archive -LiteralPath $sourceZip -DestinationPath (Join-Path $work 'source')
+$decoder = Join-Path $work 'source/DualSky1090-source'
+$nativeExe = Join-Path $work 'native/dump1090.exe'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeExe).Hash.ToLowerInvariant() -ne '4c94be55c4fc05685e3824ad80effaa7d6a4c98a93725bc78bae333fb1a970a3') { throw 'Native EXE checksum mismatch' }
+
 
 function Invoke-Checked([scriptblock]$Job) {
     & $Job
@@ -44,7 +54,7 @@ if ($null -ne $config.site.latitude -or $null -ne $config.site.longitude -or @($
 if ($config.mlat.feedback_url -or $config.enrichment.url) { throw 'Release refuses configured external endpoints' }
 $config.decoder_exe = 'decoder/dump1090-dualsky.exe'
 $config | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8NoBOM (Join-Path $stage 'config.json')
-Copy-X86 (Join-Path $decoder 'Release/dump1090.exe') (Join-Path $stage 'decoder/dump1090-dualsky.exe')
+Copy-X86 $nativeExe (Join-Path $stage 'decoder/dump1090-dualsky.exe')
 Copy-X86 (Join-Path $decoder 'winposixclock/winposixclock.dll') (Join-Path $stage 'decoder/winposixclock.dll')
 Copy-Item (Join-Path $decoder 'COPYING') (Join-Path $stage 'licenses/COPYING.dump1090')
 Copy-Item (Join-Path $decoder 'LICENSE') (Join-Path $stage 'licenses/LICENSE.dump1090')
@@ -89,7 +99,7 @@ Invoke-Checked { & (Join-Path $stage 'python/python.exe') -c "import sqlite3, ct
 Invoke-Checked { & (Join-Path $stage 'python/python.exe') (Join-Path $stage 'dualsky.py') --probe --no-browser }
 
 # Provide exact corresponding source archives alongside the binary release.
-Invoke-Checked { git -C $decoder archive --format=zip --prefix=DualSky1090-source/ "--output=$(Join-Path $output 'DualSky1090-source.zip')" HEAD }
+Copy-Item -LiteralPath $sourceZip -Destination (Join-Path $output 'DualSky1090-source.zip')
 Invoke-WebRequest -Uri 'https://github.com/rtlsdrblog/rtl-sdr-blog/archive/refs/tags/v1.3.6.zip' -OutFile (Join-Path $output 'RTL-SDR-Blog-v1.3.6-source.zip')
 Copy-Item (Join-Path $PSScriptRoot 'RELEASE-NOTES.md') -Destination $output
 

@@ -42,19 +42,9 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m unittest discover -s tests -v
-      - uses: actions/checkout@v4
-        with:
-          repository: Memeverze/dump1090_DualSky
-          ref: 8e290a1d300f50c58911d850a392819574af2979
-          path: decoder-src
-          persist-credentials: false
-      - uses: microsoft/setup-msbuild@v2
-      - name: Build the pinned Win32 decoder
+      - name: Build standalone Windows installer using verified native artifact
         shell: pwsh
-        run: msbuild decoder-src/dump1090.vcxproj /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
-      - name: Build standalone Windows installer
-        shell: pwsh
-        run: ./installer/build.ps1 -DecoderSource ./decoder-src -OutputDirectory ./installer-dist
+        run: ./installer/build.ps1 -OutputDirectory ./installer-dist
       - name: Test fresh install, decoder runtime, upgrade and uninstall
         shell: pwsh
         run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.2-Prototype-Setup-x64.exe

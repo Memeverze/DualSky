@@ -15,3 +15,6 @@ config.local.json
 
 installer-dist/
 decoder-src/
+
+!installer/vendor/*.zip
+installer/vendor-source/

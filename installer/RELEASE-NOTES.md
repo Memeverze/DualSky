@@ -24,7 +24,7 @@ live RF and clock behavior still need validation.
 Source/build information:
 - DualSky source: this release's source archive.
 - Decoder pinned source: https://github.com/Memeverze/dump1090_DualSky/tree/8e290a1d300f50c58911d850a392819574af2979
-- Decoder corresponding source archive attached; GPL terms included.
+- Decoder corresponding build source snapshot attached; GPL terms included. Native executable is the exact successful decoder CI artifact, run 51594515651, with its SHA-256 pinned in the installer build.
 - RTL-SDR Blog V1.3.6 driver: https://github.com/rtlsdrblog/rtl-sdr-blog/releases/tag/v1.3.6
 - RTL-SDR source archive attached; upstream Windows dependencies and notices
   included in the package.

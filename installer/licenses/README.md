@@ -1,6 +1,6 @@
 # Third-party components
 
-The package builds the modified TPainter dump1090 source at
+The package uses the verified native CI binary of the modified TPainter dump1090 source at
 https://github.com/Memeverze/dump1090_DualSky/tree/8e290a1d300f50c58911d850a392819574af2979
 and includes its license. Corresponding source is attached to the release.
 
