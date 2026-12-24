@@ -1,5 +1,7 @@
 # DualSky 1.4.2 prototype — cooperative reception
 
+**Windows:** use the [one-click installer in Releases](https://github.com/Memeverze/DualSky/releases) for an embedded Python runtime and the modified decoder. For an in-place upgrade, stop DualSky, back up the existing folder, then select that folder in Setup. Existing configuration, DLLs and history are preserved; no USB driver or feeder changes are made.
+
 **Source-only GitHub checkout.** Install your own known-working Win32 TPainter
 decoder binary folder (including its V4-compatible RTL-SDR DLL) as described
 in [COOPERATIVE.md](COOPERATIVE.md). Older packaged releases contained these

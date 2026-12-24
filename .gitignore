@@ -12,3 +12,6 @@ demo-data/
 decoder/*
 !decoder/README.md
 config.local.json
+
+installer-dist/
+decoder-src/

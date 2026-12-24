@@ -1,0 +1,18 @@
+DualSky 1.4.2 Prototype
+
+Before upgrading, stop the old DualSky console with Ctrl+C and back up its
+installation folder and data. Choose the existing installation directory in
+Setup to upgrade in place (a local SSD is recommended). Existing config.json,
+aircraft registry, decoder DLLs and data are not overwritten. If you select
+a different installation directory, the installer starts with a fresh config;
+old folders and data are left alone.
+
+The new decoder is selected by default for new installs. If opted in during
+an upgrade, Setup changes only the stock decoder path, after backing up the
+existing config. Custom decoder paths are left alone.
+
+The receiver hardware still needs its existing WinUSB/Zadig driver. Setup
+does not install or change USB drivers, firewall rules, feeder settings,
+services or startup tasks. No separate Python installation is required.
+The experimental features are opt-in; actual RF performance must be
+verified on your physical SDRs.

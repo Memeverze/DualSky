@@ -1,0 +1,96 @@
+name: Windows installer prerelease
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-release.yml'
+      - 'installer/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the prerelease after installation tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dualsky-windows-installer
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout exact SHA-256 or SHA-1 application revision
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "${#GITHUB_SHA}" = 64 ]; then format=sha256; else format=sha1; fi
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          unset auth CHECKOUT_TOKEN
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m unittest discover -s tests -v
+      - uses: actions/checkout@v4
+        with:
+          repository: Memeverze/dump1090_DualSky
+          ref: 8e290a1d300f50c58911d850a392819574af2979
+          path: decoder-src
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build the pinned Win32 decoder
+        shell: pwsh
+        run: msbuild decoder-src/dump1090.vcxproj /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+      - name: Build standalone Windows installer
+        shell: pwsh
+        run: ./installer/build.ps1 -DecoderSource ./decoder-src -OutputDirectory ./installer-dist
+      - name: Test fresh install, decoder runtime, upgrade and uninstall
+        shell: pwsh
+        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.2-Prototype-Setup-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualSky-Windows-Installer
+          path: installer-dist/*
+          if-no-files-found: error
+  publish:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DualSky-Windows-Installer
+          path: release
+      - name: Publish verified prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -eu
+          cd release
+          sha256sum --check SHA256SUMS.txt
+          tag=v1.4.2-prototype
+          # Never replace a pre-existing release asset or move a tag.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Release already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+            --title 'DualSky v1.4.2 Prototype — Windows Installer' \
+            --notes-file RELEASE-NOTES.md \
+            DualSky-1.4.2-Prototype-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
+          gh release view "$tag" --json url,tagName,isPrerelease,assets
