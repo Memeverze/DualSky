@@ -1,4 +1,4 @@
-# DualSky 1.4.2 prototype — cooperative reception
+# DualSky 1.4.3 prototype — reception laboratory
 
 **Windows:** use the [one-click installer in Releases](https://github.com/Memeverze/DualSky/releases) for an embedded Python runtime and the modified decoder. For an in-place upgrade, stop DualSky, back up the existing folder, then select that folder in Setup. Existing configuration, DLLs and history are preserved; no USB driver or feeder changes are made.
 
@@ -8,7 +8,19 @@ in [COOPERATIVE.md](COOPERATIVE.md). Older packaged releases contained these
 dependencies; this repository deliberately does not commit runtime binaries,
 receiver logs, databases, station settings or captures.
 
-New in this prototype: recoverable rolling capture, local data directory,
+New in 1.4.3: optional official-source ADSB.im add-on, read-only Prometheus
+`/metrics`, supervised non-MLAT A/B/A tuner experiments, predictive pre-wake
+with elected-clock protection, 14-day directional RF history, conditional
+Mode S reception estimates, native shadow peer ICAO hints and offline Beast
+merge replay. Read [ROADMAP-1.4.3.md](ROADMAP-1.4.3.md) for configuration,
+limits and next research steps. Do not use the combined output for MLAT.
+
+Replay sealed capture files offline:
+```powershell
+python replay_lab.py --help
+```
+
+Retained from 1.4.2: recoverable rolling capture, local data directory,
 shadow aircraft handoffs, bounded candidate telemetry, shared-ICAO shadow
 analysis, CRC-consistent recovery hypotheses, opt-in non-elected live tuning
 and gain study. See [COOPERATIVE.md](COOPERATIVE.md) and the

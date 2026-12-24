@@ -18,13 +18,13 @@ import threading
 import time
 
 DEFAULT = {'candidate_rate':200,'experimental_tuning':False,
-           'candidate_capture':False,'candidate_cap_mib':256,'softbits':False,
+           'candidate_capture':False,'candidate_cap_mib':256,'softbits':False,'peer_hints':False,
            'owner_hold_s':15,'owner_margin':8,'gain_trials':'off'}
 
 def validate_cooperative(cfg):
     c=cfg.setdefault('cooperative',{})
     for k,v in DEFAULT.items(): c.setdefault(k,v)
-    for k in ('experimental_tuning','candidate_capture','softbits'):
+    for k in ('experimental_tuning','candidate_capture','softbits','peer_hints'):
         if type(c[k]) is not bool: raise ValueError(f'{k} must be boolean')
     for k,lo,hi in [('candidate_rate',0,1000),('candidate_cap_mib',16,4096),
                     ('owner_hold_s',5,120),('owner_margin',1,50)]:
@@ -52,7 +52,8 @@ def explicit_icao(p):
 def ap_address(p):
     df=p[0]>>3
     if (len(p)==7 and df in (0,4,5)) or (len(p)==14 and df in (16,20,21,24)):
-        return modes_crc(p)
+        # Native checksum convention: remainder of data bytes XOR transmitted AP.
+        return modes_crc(p[:-3]) ^ int.from_bytes(p[-3:],'big')
     return None
 
 def candidate_parse(f):
@@ -195,6 +196,12 @@ class Cooperation:
         with self.lock:
             self.cache[rx].clear();self.pending[rx].clear()
             self.prev[rx].clear();self.rates[rx].clear()
+    def peer_hints(self,rx,now=None):
+        now=time.monotonic() if now is None else now
+        with self.lock:
+            peer=self.cache[1-rx];local=self.cache[rx]
+            return [(a,min(120,int(120-(now-t)))) for a,t in sorted(peer.items(),key=lambda x:-x[1])
+                    if 0<=now-t<119 and now-local.get(a,-1000)>120][:16]
     def observe(self,rx,c,now=None):
         now=time.monotonic() if now is None else now
         raw=c['raw']; stage=c['stage']
@@ -314,7 +321,7 @@ class DecoderLink:
         self.secret=secrets.token_hex(16);self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.socket.bind(('127.0.0.1',0));self.socket.settimeout(.2)
         self.stop=threading.Event();self.cv=threading.Condition();self.peer=None
-        self.status=None;self.gains=[];self.seen=0;self.last_seq=0;self.sequence_gaps=0;self.errors=0
+        self.status=None;self.gains=[];self.seen=0;self.peer_cache=None;self.peer_cache_seen=0;self.last_seq=0;self.sequence_gaps=0;self.errors=0
         self.nonce=secrets.randbelow(1000000);self.pending=None;self.ack=None
         self.thread=threading.Thread(target=self.run,daemon=True,name=f'rx{rx+1}-candidate');self.thread.start()
     def env(self):
@@ -322,6 +329,7 @@ class DecoderLink:
                 'DUALSKY_EVENT_PORT':str(self.socket.getsockname()[1]),
                 'DUALSKY_CANDIDATE_RATE':str(self.settings['candidate_rate']),
                 'DUALSKY_SOFTBITS':str(int(self.settings.get('softbits',False))),
+                'DUALSKY_PEER_HINTS':str(int(self.settings.get('peer_hints',False))),
                 'DUALSKY_EXPERIMENTAL_TUNING':str(int(self.settings['experimental_tuning']))}
     def run(self):
         while not self.stop.is_set():
@@ -346,6 +354,13 @@ class DecoderLink:
                     if any(not -100<=g<=600 for g in gains):raise ValueError('gain steps')
                     with self.cv:
                         if self.peer==peer:self.gains=sorted(set(gains))
+                elif f[2]=='P' and len(f)==7:
+                    cached,updates,checks,hits=map(int,f[3:])
+                    if not 0<=cached<=256 or min(updates,checks,hits)<0 or hits>checks:raise ValueError('Invalid peer diagnostic status')
+                    with self.cv:
+                        if self.peer==peer:
+                            self.peer_cache={'cached':cached,'updates':updates,'checks':checks,'hits':hits}
+                            self.peer_cache_seen=time.monotonic()
                 elif f[2]=='C':
                     c=candidate_parse(f[3:])
                     with self.cv:
@@ -362,6 +377,13 @@ class DecoderLink:
                             self.ack={'rc':rc,'actual':actual,'op':op};self.cv.notify_all()
             except (ValueError,UnicodeError,TypeError,OverflowError):
                 self.errors+=1
+    def send_hints(self,hints):
+        with self.cv:
+            if self.pending or not self.peer or not self.peer_cache or time.monotonic()-self.peer_cache_seen>4:return
+            for address,ttl in hints[:16]:
+                if not 0<address<0xffffff or not 1<=ttl<=120:continue
+                try:self.socket.sendto(f'DS1 {self.secret} H {address:06x} {ttl}'.encode('ascii'),self.peer)
+                except OSError:break
     def request(self,op,value,timeout=3):
         if op not in ('gain','phase','range') or type(value) is not int:raise ValueError('Invalid control')
         with self.cv:
@@ -381,7 +403,7 @@ class DecoderLink:
             age=time.monotonic()-self.seen if self.seen else None
             return {'available':age is not None and age<=4,'age_s':round(age,1) if age is not None else None,
                     'status':dict(self.status) if self.status else None,'gain_steps_db':[g/10 for g in self.gains],
-                    'sequence_gaps':self.sequence_gaps,'parse_errors':self.errors}
+                    'sequence_gaps':self.sequence_gaps,'parse_errors':self.errors,'peer_cache':dict(self.peer_cache) if self.peer_cache and time.monotonic()-self.peer_cache_seen<=4 else None}
     def close(self):
         self.stop.set()
         with self.cv:self.cv.notify_all()

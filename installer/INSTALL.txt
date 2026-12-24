@@ -1,4 +1,4 @@
-DualSky 1.4.2 Prototype
+DualSky 1.4.3 Prototype
 
 Before upgrading, stop the old DualSky console with Ctrl+C and back up its
 installation folder and data. Choose the existing installation directory in

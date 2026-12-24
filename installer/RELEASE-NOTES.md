@@ -1,6 +1,6 @@
-# DualSky 1.4.2 Prototype — Windows installer
+# DualSky 1.4.3 Prototype — Windows installer
 
-Download and run **DualSky-1.4.2-Prototype-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.3-Prototype-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -21,10 +21,20 @@ Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
 
+## New in 1.4.3
+- Angular UI and custom radar icons; per-direction/range/altitude RF laboratory.
+- 14-day matched traffic baseline, coverage history and regression observations.
+- Supervised non-elected adjacent-step gain trials with baseline restore.
+- Five-minute conditional Mode S detection, offline framed capture merge replay.
+- Optional ADSB.im add-on: read-only feeder status, official stable release check and tagged install kit; no changes to an existing feeder.
+- Prometheus `/metrics`, elected-clock power protection and forecast prewake.
+- Native optional soft-bit and shared ICAO shadow telemetry, never injection or acceptance changes.
+- Previous 1.4.2 remains available; experimental features must be tested on the real hardware.
+
 Source/build information:
 - DualSky source: this release's source archive.
-- Decoder pinned source: https://github.com/Memeverze/dump1090_DualSky/tree/8e290a1d300f50c58911d850a392819574af2979
-- Decoder corresponding build source snapshot attached; GPL terms included. Native executable is the exact successful decoder CI artifact, run 51594515651, with its SHA-256 pinned in the installer build.
+- Decoder pinned source: https://github.com/Memeverze/dump1090_DualSky/tree/954d0b61c094ed7caa670ae8323c142739181be2
+- Decoder corresponding build source snapshot attached; GPL terms included. Native executable is the exact successful decoder CI artifact, run 51605447815, with its SHA-256 pinned in the installer build.
 - RTL-SDR Blog V1.3.6 driver: https://github.com/rtlsdrblog/rtl-sdr-blog/releases/tag/v1.3.6
 - RTL-SDR source archive attached; upstream Windows dependencies and notices
   included in the package.

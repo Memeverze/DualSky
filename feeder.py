@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-DEFAULT = {'enabled': False, 'url': 'http://10.0.0.43/tar1090', 'interval_seconds': 30}
+DEFAULT = {'enabled': False, 'url': 'http://127.0.0.1/tar1090', 'interval_seconds': 30}
 LAN = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8'))
 MAX_BODY = 4 * 1024 * 1024
 HEX = re.compile(r'[0-9a-f]{6}\Z')

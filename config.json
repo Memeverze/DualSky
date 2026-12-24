@@ -69,7 +69,9 @@
     "min_days": 3,
     "mlat_rx2": false,
     "mlat_rx1": false,
-    "max_exclusive": 1
+    "max_exclusive": 1,
+    "prewake_minutes": 10,
+    "protect_elected": true
   },
   "enrichment": {
     "url": "",
@@ -100,11 +102,12 @@
     "owner_hold_s": 15,
     "owner_margin": 8,
     "gain_trials": "off",
-    "softbits": false
+    "softbits": false,
+    "peer_hints": false
   },
   "feeder": {
     "enabled": false,
-    "url": "http://10.0.0.43/tar1090",
+    "url": "http://127.0.0.1/tar1090",
     "interval_seconds": 30
   }
 }

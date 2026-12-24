@@ -23,20 +23,25 @@ def grouped(aircraft):
         return 'Unknown'
     result={}
     for k,labels in [('bearing',BEARINGS),('range',RANGES),('altitude',ALTITUDES)]:
-        groups={x:{'label':x,'only':[0,0],'shared':0,'delta':[]} for x in (*labels,'Unknown')}
+        groups={x:{'label':x,'only':[0,0],'shared':0,'delta':[],'ranges':[[],[]]} for x in (*labels,'Unknown')}
         for a in aircraft:
             g=groups[bucket(a,k)];r=a.get('receivers')
+            for i,v in enumerate(a.get('range_by_receiver',[])[:2]):
+                if r and r[i] and finite(v) and v>=0:g['ranges'][i].append(v)
             if r==[True,True]:
                 g['shared']+=1
                 if finite(a.get('delta_db')):g['delta'].append(a['delta_db'])
             elif r==[True,False]:g['only'][0]+=1
             elif r==[False,True]:g['only'][1]+=1
-        for g in groups.values():g['median_delta_db']=percentile(g.pop('delta'),.5)
+        for g in groups.values():
+            g['median_delta_db']=percentile(g.pop('delta'),.5)
+            rr=g.pop('ranges');g['range_p95_nm']=[percentile(v,.95) for v in rr];g['range_samples']=[len(v) for v in rr]
         result[k]=list(groups.values())
     return result
 
 def healthy(row):
-    rx=row.get('rx',[])
+    rx=row.get('rx',[]);lab=row.get('rf_lab',{})
+    if lab.get('trial',{}).get('active') or any(lab.get('tuning_exclusion_s',[])):return False
     return len(rx)==2 and all(r.get('state') in ('online','silent') and r.get('profile')=='full' and finite(r.get('http_age')) and 0<=r['http_age']<=10 and finite(r.get('rate')) and r['rate']>=0 for r in rx)
 
 def band(n):return sum(n>=v for v in (3,6,11,21,41))
@@ -48,6 +53,7 @@ def report(rows,now=None):
     now=time.time() if now is None else now
     recent=collections.defaultdict(list);base=collections.defaultdict(list)
     periods={h:[] for h in (1,24,168,336)}
+    geo=collections.defaultdict(lambda:{'only':[0,0],'shared':0,'p95':[[],[]],'range_samples':[0,0],'snapshots':0})
     for row in rows:
         ts=row.get('ts');n=row.get('union')
         if not finite(ts) or not finite(n) or not 0<=now-ts<=336*3600 or not healthy(row):continue
@@ -55,6 +61,22 @@ def report(rows,now=None):
         if n>0 and sum(rates)>0:
             sample=(ts,rates[0]/sum(rates),*[r.get('noise') for r in rx])
             (recent if now-ts<=1800 else base)[band(n)].append(sample)
+        for k,groups in row.get('rf_lab',{}).get('groups',{}).items():
+            labels={'bearing':BEARINGS,'range':RANGES,'altitude':ALTITUDES}.get(k)
+            if labels is None:continue
+            for item in groups:
+                label=item.get('label')
+                if label not in (*labels,'Unknown'):continue
+                g=geo[(k,label)]
+                only=item.get('only',[0,0]);shared=item.get('shared',0)
+                if len(only)!=2 or not all(finite(x) and x>=0 for x in (*only,shared)):continue
+                if sum(only)+shared==0:continue
+                g['snapshots']+=1;g['shared']+=shared
+                for i,v in enumerate(only):g['only'][i]+=v
+                for i,v in enumerate(item.get('range_p95_nm',[])[:2]):
+                    if finite(v):g['p95'][i].append(v)
+                for i,v in enumerate(item.get('range_samples',[])[:2]):
+                    if finite(v) and v>=0:g['range_samples'][i]+=v
         for h in periods:
             if now-ts<=h*3600:periods[h].append((ts,rates[0],rates[1],n))
     summary=[]
@@ -74,7 +96,11 @@ def report(rows,now=None):
             a=[r[i+2] for r in rs if finite(r[i+2])];b=[r[i+2] for r in bs if finite(r[i+2])]
             if len(a)>=10 and len(b)>=30 and statistics.median(a)-statistics.median(b)>=6:
                 alerts.append({'kind':'noise rise','receiver':i,'change':round(statistics.median(a)-statistics.median(b),1),'unit':'dB','band':k,'recent':len(a),'baseline':len(b),'days':days})
-    return {'updated':now,'periods':summary,'alerts':alerts,'status':'Observational; full/full only; traffic matched; changes are not proof of hardware failure'}
+    groups=collections.defaultdict(list)
+    for (k,label),g in sorted(geo.items()):
+        groups[k].append({'label':label,'only':g['only'],'shared':g['shared'],'snapshots':g['snapshots'],
+                          'range_samples':g['range_samples'],'median_snapshot_p95_nm':[percentile(v,.5) for v in g['p95']]})
+    return {'updated':now,'periods':summary,'groups_14d':dict(groups),'alerts':alerts,'status':'Observational; full/full only; traffic matched; changes are not proof of hardware failure'}
 
 def gain_plan(snap):
     selected=snap.get('mlat',{}).get('selected')

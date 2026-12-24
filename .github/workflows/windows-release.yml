@@ -1,7 +1,7 @@
 name: Windows installer prerelease
 on:
   push:
-    branches: [main]
+    branches: [prototype/v1.4.3]
     paths:
       - '.github/workflows/windows-release.yml'
       - 'installer/**'
@@ -47,7 +47,7 @@ jobs:
         run: ./installer/build.ps1 -OutputDirectory ./installer-dist
       - name: Test fresh install, decoder runtime, upgrade and uninstall
         shell: pwsh
-        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.2-Prototype-Setup-x64.exe
+        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.3-Prototype-Setup-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DualSky-Windows-Installer
@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build-and-test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    if: github.ref == 'refs/heads/prototype/v1.4.3' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -73,14 +73,14 @@ jobs:
           set -eu
           cd release
           sha256sum --check SHA256SUMS.txt
-          tag=v1.4.2-prototype
+          tag=v1.4.3-prototype
           # Never replace a pre-existing release asset or move a tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::Release already exists. Refusing to overwrite it."
             exit 1
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title 'DualSky v1.4.2 Prototype — Windows Installer' \
+            --title 'DualSky v1.4.3 Prototype — Windows Installer' \
             --notes-file RELEASE-NOTES.md \
-            DualSky-1.4.2-Prototype-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
+            DualSky-1.4.3-Prototype-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
           gh release view "$tag" --json url,tagName,isPrerelease,assets

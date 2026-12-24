@@ -1,47 +1,56 @@
-# DualSky 1.4.3 development — reception laboratory
+# DualSky 1.4.3 prototype — reception laboratory
 
-Development branch, not an installable release. Keep the working 1.4.2 installer until the new native Windows build and live SDR/MLAT checks pass. RX1 remains the physical official V3c; RX2 the paired V4 clone, regardless of USB index. No feeder configuration changes are made by this branch.
+Standalone Windows DualSky remains the product; keep the existing 1.4.2 installer/backups if you want a rollback. The optional ADSB.im add-on uses the official upstream project, not a fork or another DualSky edition. RX1 is the paired official V3c; RX2 is the paired V4 clone regardless of USB index. No feeder VM changes are required to upgrade DualSky.
 
-## First development increment
+## Implemented
 
-- New user-supplied radar icons (16/24/32/64/128/256/512), browser/favicon and Windows installer/shortcut branding. Sharper dark instrument-console styling.
-- RF laboratory: current reception advantage by bearing, range and altitude, shared versus exclusive aircraft and median paired RSSI delta; session Mode S downlink-format counts from accepted Beast frames.
-- Historic reports from healthy simultaneous full-power observations (1h, 24h, 7d and 14d). Traffic-band-matched regression checks compare the latest 30 minutes with historical observations from at least three dates. No claim that an alert proves a damaged SDR or antenna.
-- Manual guarded adjacent-step A/B/A gain experiment proposal based on tuner-supported gains. Existing authenticated session tuning and non-elected receiver guards remain in charge; no new automatic tuning.
-- Clock observation and upcoming busy-hour advisory, no modified clock/election or power control logic. Profile level is not a watt measurement.
-- Optional ADSB.im / readsb telemetry: local receiver version, live counts, positioned aircraft, MLAT-position subset and time freshness; overlap with DualSky's direct observation. No public network access, credentials or VM modifications.
-- Read-only JSON RF/feeder endpoints and Prometheus exposition at /api/metrics (also usable by Home Assistant through compatible integrations).
-- Opt-in 2.4 MS/s native confidence telemetry from sampled rejected candidates, with hard-sign consistency validation, bounded soft-bit shadow voting and capture. No generated message is fed to any output. The previous decoder remains compatible when used without confidence telemetry. Requires the companion native development branch; setting defaults off.
-- Synthetic replay tests cover actual 2.4 MS/s slicer phase and confidence sign, not real RF performance.
+- User-supplied radar icons, including Windows setup/shortcut and browser icons; sharper dark instrument-console styling.
+- RF laboratory: receiver advantage by bearing, range and altitude, shared/exclusive aircraft, matched RSSI differences, accepted Mode S format counts. Historical full/full summaries (1h, 24h, 7d and 14d) and 14-day groups with receiver-specific direct range P95 (median of snapshot P95, not global P95). Counts are aircraft-observations, not unique aircraft. Regression alerts compare comparable traffic bands and at least three baseline dates; an alert is not a hardware diagnosis.
+- Five-minute conditional detection estimates by Mode S format, counting deduplicated union events seen by either receiver. Evidence cannot measure transmissions missed by both antennas. Merge window affects pair matching; reconfiguration, overflow, receiver epochs and tuning invalidate the window. Offline replay evaluates merge windows on sealed capture segments without emitting live data.
+- Supervised A/B/A gain experiment: explicit start, target one adjacent supported tuner step, control SDR remains at constant gain with elected MLAT clock. 2–15 minutes per arm; matched traffic bands, reject excessive baseline drift, cancel and request acknowledged restoration. Never save experiment gain. Block conflicting control actions and automatic power transitions; guarded restart if uncertain and safe. No auto-apply. Actual range improvement requires field validation.
+- Predictive pre-wake before historically busy hours, user-adjustable lead time, elected-clock full-power protection by default (disable deliberately to allow both SDRs to reduce power). Existing aggressive modes are retained. At least one receiver remains available; unknown forecasts are not treated as confirmed quiet. Profile states do not measure watts.
+- Optional official ADSB.im release check, tagged bootstrap kit and local feeder telemetry. Explicit source download; no automatic execution, credential copy, container deployment or VM changes. See below.
+- Read-only Prometheus exposition at /metrics (legacy /api/metrics still works). Low-cardinality receiver, merge, capture, RF, MLAT, clock and feeder metrics; no aircraft IDs or connected IPs.
+- Native optional 2.4 MS/s confidence telemetry, bounded shadow soft-bit hypotheses, and peer-sourced clean ICAO hints with expiring native shadow cache. Native AP opportunity counters do not alter acceptance, CRC repair or Beast output. Candidate capture is bounded and opt-in. Previous decoder is compatible without the new telemetry.
+- Original clocks/timestamps on ports 30015/30025 and elected 30035; combined 30005 is ADS-B diversity only. Clock selection never interleaves two independent SDR clocks, even during failover.
 
-## ADSB.im companion
+## Optional ADSB.im add-on
 
-1. Keep ADSB.im on the existing Linux VM. The upstream [adsb-feeder-image](https://github.com/adsbim/adsb-feeder-image) is a Linux/Docker feeder image; running it inside this Windows manager would duplicate feeder/supervision responsibilities. See [ADSB.im docs](https://adsb.im/) and [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder).
-2. Keep your working raw ADS-B input (Windows node 10.0.0.45:30005 combined) and elected single-clock MLAT input (10.0.0.45:30035). **Never use combined multi-clock Beast for MLAT.** Leave your current aggregator identities and the existing MLAT feedback bridge alone.
-3. Open the feeder VM's tar1090 page in a LAN browser. Try its base URL followed by /data/aircraft.json. For example http://10.0.0.43/tar1090/data/aircraft.json. Some installs expose tar1090 at the root or another port; enter that base instead.
-4. In DualSky > ADSB.im companion, enter that base URL, enable and save; the first poll is asynchronous. /data/receiver.json and /data/stats.json are optional supplemental endpoints. A partially reachable receiver displays partial status; stale samples never count as current overlap.
-5. The companion cannot infer whether each aggregator is accepting the feed, whether each MLAT network has peers, or whether its location solution is valid. Consult provider dashboards and the existing MLAT feedback tab. No outbound commands, credentials or tokens are copied. LAN-only HTTP literal private IPv4, no redirects, no arbitrary paths/query parameters, bounded responses, off by default.
-6. /api/metrics reports receiver rates, frames, aircraft, signal, noise and ranges; no aircraft IDs or credentials. Keep dashboard/API exposure restricted to your LAN. No Home Assistant configuration is changed.
+1. Keep your existing Linux/Docker VM and aggregator settings. For a new VM, use the official [adsb-feeder-image](https://github.com/adsbim/adsb-feeder-image), following the [ADSB.im documentation](https://adsb.im/). Do not install over a working feeder. This is not a separate DualSky version.
+2. Keep combined ADS-B from the Windows node (e.g. 10.0.0.45:30005) and elected MLAT from 10.0.0.45:30035. **Never use the combined multi-clock output for MLAT.** Preserve the current network identities and MLAT feedback bridge.
+3. Open the feeder's tar1090 web page, confirm its base URL: e.g. http://10.0.0.43/tar1090/data/aircraft.json. Enter the base (ending in /tar1090, not /data/aircraft.json) in DualSky's ADSB.im add-on, enable and save. Some installations expose tar1090 at the root or another port. Local telemetry is read-only, literal private IPv4, no redirects, bounded HTTP responses. Missing optional receiver/stats JSON is shown as partial status.
+4. If you need a new feeder: click **Check official source**, inspect the stable upstream tag and release notes; click **Download official installer kit** to download the unmodified tagged upstream install script plus instructions. The script bytes are verified against the GitHub blob hash and the ZIP includes a SHA-256 transfer checksum. Run only on a new dedicated supported Debian-based host/VM after reviewing the instructions and official requirements. For the existing VM you can ignore this kit entirely. No Windows-side bootstrap execution or unattended Linux deployment.
+5. The add-on shows tar1090 receiver version, aircraft data freshness, positioned and MLAT aircraft, and overlap with DualSky. This is not provider-specific proof of feed acceptance or valid positions. Use the provider dashboards and MLAT feedback for that.
 
-## Research queue and acceptance gates
+## Prometheus
 
-| Workstream | First increment / current status | Next step and gate |
-|---|---|---|
-| Aircraft handoffs and offloading | Existing shadow ownership; reception advantage by group | Prove no loss of unique frames before enabling scheduling; a wideband receiver cannot selectively stop receiving an aircraft's RF. Avoid claiming increased range from a software handoff. |
-| Shared ICAO cache | Existing clean-DF17-derived expiring cache; counts AP opportunities in shadow | Implement a bounded authenticated native shadow hint API, assess wrong-address acceptance against replay truth. Active shared-cache validation is not enabled. |
-| Partial messages and soft-bit fusion | Opt-in signed confidence export and bounded offline-consistency vote | Capture paired IQ with calibrated signal/noise weights and clock-aware candidate matching, measure false positives against ground truth. Reject ambiguous hypotheses. |
-| Adaptive gain, A/B trials, rollback | Observational gain study and manual A/B/A proposal | Add explicit supervised state machine with repeated matched controls, manual abort and acknowledged rollback; never change elected clock or auto-commit gain. |
-| Coverage heatmaps / altitude & bearing / receiver advantage | Existing coverage grid; new grouped live advantage and format statistics | Persist per-sector counts, percentile range, per-aircraft matches and replay comparisons; account for altitude and traffic availability. |
-| Missed-message estimates | Existing overlaps and timing; exclusive counts are lower bounds | Estimate conditional missed messages against known matched transmission sets only, never infer total aircraft transmissions from silence. |
-| Reports, anomaly detection, 14-day recommendations | New summaries and traffic-matched frame-share/noise alerts | Persist alert history and export scheduled daily/weekly reports; tune thresholds using real full-power captures. |
-| MLAT clock stability, watchdogs, fault detection | Existing single-clock router, quarantine and auto-reconnect; new clock counters | Profile drift and reset frequency across long uninterrupted clock epochs, corroborate with MLAT bridge, assert no mixed-clock output. |
-| Predictive standby, wake-up, Eco and dynamic receiver election | Existing protected staged power policy; busy-hour advisory | Measure startup latency and forecast surprise; refine wake-before-busy and lead-time guard, preserve full-power MLAT clock; no simultaneous sleep. |
-| Power, CPU, temperature and thermal throttling | No new watt/thermal measurement; profiles explicitly separated from watts | Instrument host readings and an external USB/plug power meter, optional thermal sensor; validate board capability and avoid fabricated SDR temperatures. |
-| Runtime PPM and oversampling | Existing runtime gain/phase/range; no PPM or sample-rate change | Need separate clock epoch, restart/re-election and rollback tests. Native sample clock changes cannot be silently made while feeding MLAT. |
-| IQ capture / replay / adaptive demod thresholds | Synthetic 2 and 2.4 MS/s IQ replay tests in decoder repo | Add bounded explicit raw IQ recorder with disk budget, metadata and offline threshold comparison. Not full live IQ capture yet. |
-| Antenna experiments | Gain-planner pattern and comparable history samples | Label physical antenna positions, swap antennas while keeping identity and gain fixed, compare repeated matched windows. |
-| Multi-node receiver topology and GPS timing | No cross-node RF or clock aggregation | Add authenticated read-only node discovery and per-node metrics first. GPS clock discipline requires compatible hardware/time reference. |
-| Scheduler and Home Assistant | Read-only metrics endpoint | Add schedule review and HA REST/Prometheus integration instructions without allowing remote tuner changes; opt-in control only after permission and safety checks. |
-| Release & packaging | Icon is wired into installer source | Version/pin new native artifact, Windows installer clean-install/upgrade tests, both physical receivers, 24h capture and MLAT stable source. Do not overwrite released 1.4.2. |
+The endpoint is read-only on the existing dashboard listener (default 127.0.0.1:8099). A locally running scraper can use that default; for a remote scraper, set the dashboard bind to the intended private LAN address through configuration, and restrict the port in the host firewall to the scraper/trusted LAN. The dashboard is not designed for Internet exposure. Example, for a remotely scraping Prometheus:
 
-All candidate experiments are observations/hypotheses: they do not produce feed frames, aircraft positions or MLAT time-of-arrival measurements. Genuine RF performance improvement is not established until controlled experiments on actual hardware.
+```yaml
+scrape_configs:
+  - job_name: dualsky
+    metrics_path: /metrics
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['10.0.0.45:8099']
+```
+
+Counter resets are expected across process restarts; rolling dump1090 counters are gauges, so use actual cumulative counters for rate()/increase(). Unknown/stale observations are omitted where appropriate; no fabricated watt/thermal measurements. See also /api/rf-lab and the RF Lab UI.
+
+## Remaining research and acceptance gates
+
+| Workstream | Next step |
+|---|---|
+| True aircraft DSP offload | Existing ownership/handoffs are shadow analytics. RF is wideband: it cannot stop receiving individual aircraft. Test software workload routing without dropping unique frames. |
+| Active shared ICAO cache / partial recovery | Compare false positives against labelled paired IQ ground truth before any active use. Shadow AP and soft-bit hypotheses are never forwarded. |
+| IQ capture and replay | Add bounded real raw IQ capture with disk budget and provenance; currently offline Beast capture replay and sampled native candidate/soft-bit diagnostics, not full IQ. |
+| Automatic gain optimizer | Repeated supervised trials, different traffic bands, antenna configurations and checked rollback; only later consider auto-apply. |
+| Antenna experiments | Label position and antenna, swap with gain/clock configuration fixed, evaluate repeated matched windows. |
+| MLAT | Long uninterrupted physical clock stability checks, corroboration with network feedback, rollback/failover tests on two actual SDRs. |
+| Runtime PPM or sample rate | Changing oscillator/sample timing requires explicit epoch and re-election; no seamless mid-session clock changes. |
+| Predictive power | Learn measured wake delays, false quiet forecasts, traffic surprise, external watts and temperature. Do not assume lower DSP load means less USB electrical power. |
+| Multi-node and GPS | Read-only node federation first; true disciplined timing requires compatible hardware and a shared reference. |
+| Reports | Verify regression thresholds with 14 days of real data; extend persistent alert history and periodic export. |
+| Release | Windows installer smoke tests, 24-hour capture, physical USB pairing and MLAT stability. Keep stable versions separate. |
+
+All candidate experiments are observations/hypotheses: no synthesized feed frames, invented aircraft positions, or inferred RF times-of-arrival are produced. Genuine reception improvement remains a physical experiment.
