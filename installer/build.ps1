@@ -13,13 +13,13 @@ New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'decoder'), 
 # repository's CI. This repository has no token for cross-repository checkout.
 $nativeZip = Join-Path $PSScriptRoot 'vendor/DualSky1090-Win32-prototype.zip'
 $sourceZip = Join-Path $PSScriptRoot 'vendor/DualSky1090-source.zip'
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeZip).Hash.ToLowerInvariant() -ne '30b26640487bf7446892732669a4c13e9d38bfb50f34ec2f280808bac8bb07e6') { throw 'Native artifact checksum mismatch' }
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceZip).Hash.ToLowerInvariant() -ne '3dcba976a00ff11d2914018c7a1b2df94109b3820bbe0bd9f45b12a61e85d09c') { throw 'Decoder source snapshot checksum mismatch' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeZip).Hash.ToLowerInvariant() -ne '119ffeb96dd09ac74a1a7288abc43e87d855ac40737ff0275b96a4e5675386ec') { throw 'Native artifact checksum mismatch' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceZip).Hash.ToLowerInvariant() -ne 'e261ece0d545ebf5b49ca949d44eef7a5ff837d894bb7d08baad471bbd390e72') { throw 'Decoder source snapshot checksum mismatch' }
 Expand-Archive -LiteralPath $nativeZip -DestinationPath (Join-Path $work 'native')
 Expand-Archive -LiteralPath $sourceZip -DestinationPath (Join-Path $work 'source')
 $decoder = Join-Path $work 'source/DualSky1090-source'
 $nativeExe = Join-Path $work 'native/dump1090.exe'
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeExe).Hash.ToLowerInvariant() -ne '4c94be55c4fc05685e3824ad80effaa7d6a4c98a93725bc78bae333fb1a970a3') { throw 'Native EXE checksum mismatch' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nativeExe).Hash.ToLowerInvariant() -ne 'ddc876437115886b1cabdae6f87345d4414c83647e3aae72e41b3513a5371c10') { throw 'Native EXE checksum mismatch' }
 
 
 function Invoke-Checked([scriptblock]$Job) {
@@ -106,8 +106,8 @@ Copy-Item (Join-Path $PSScriptRoot 'RELEASE-NOTES.md') -Destination $output
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 6 not found on runner' }
 Invoke-Checked { & $compiler "/DStageDir=$stage" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'setup.iss') }
-$installer = Join-Path $output 'DualSky-1.4.2-Prototype-Setup-x64.exe'
+$installer = Join-Path $output 'DualSky-1.4.3.1-Prototype-Setup-x64.exe'
 if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Missing installer' }
-$assetNames = @('DualSky-1.4.2-Prototype-Setup-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
+$assetNames = @('DualSky-1.4.3.1-Prototype-Setup-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
 $assetNames | ForEach-Object { $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $output $_); "$($hash.Hash.ToLowerInvariant())  $_" } | Set-Content -Encoding ascii (Join-Path $output 'SHA256SUMS.txt')
 Write-Host "Installer size: $((Get-Item $installer).Length) bytes"

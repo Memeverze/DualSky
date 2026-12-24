@@ -6,7 +6,7 @@ import time
 
 DEFAULT_CAPTURE={'max_gib':0,'reserve_gib':1}
 DEFAULT_POWER={'mode':'off','max_rate':180,'max_aircraft':5,'quiet_minutes':2,
-               'max_sleep_minutes':15,'probe_minutes':2,'min_days':3,'mlat_rx2':False,'mlat_rx1':False,'max_exclusive':1}
+               'max_sleep_minutes':15,'probe_minutes':2,'min_days':3,'mlat_rx2':False,'mlat_rx1':False,'max_exclusive':1,'prewake_minutes':10,'protect_elected':True}
 DEFAULT_ENRICH={'url':'','registry':'aircraft_registry.csv','max_age_seconds':30}
 
 def validate_settings(cfg):
@@ -24,7 +24,8 @@ def validate_settings(cfg):
     for key,lo,hi in [('max_rate',1,10000),('max_aircraft',0,1000),('quiet_minutes',1,120),
                       ('max_sleep_minutes',5,120),('probe_minutes',1,60),('min_days',3,14)]:
         bound(p,key,lo,hi)
-    bound(p,'max_exclusive',0,20)
+    bound(p,'max_exclusive',0,20);bound(p,'prewake_minutes',0,45)
+    if type(p['protect_elected']) is not bool:raise ValueError('Invalid elected-clock protection')
     if not isinstance(p['mlat_rx2'],bool) or not isinstance(p['mlat_rx1'],bool):raise ValueError('Invalid MLAT lock')
     if not isinstance(e['url'],str) or len(e['url'])>1000 or (e['url'] and not e['url'].startswith(('http://','https://'))):raise ValueError('Enrichment requires an HTTP(S) URL')
     if not isinstance(e['registry'],str) or len(e['registry'])>500:raise ValueError('Invalid registry file')
@@ -221,3 +222,22 @@ class DualPowerPolicy:
         self.changed=now
         self.reason='Quiet traffic confirmed: staged low-power operation'
         return self.profiles
+
+def forecast_guard(prediction,forecast_time,ts,cfg):
+    """Known impending busy hours always wake both, including aggressive mode.
+    Unknown next hour stays advisory in aggressive mode; conservative modes
+    require coverage. No interpolation, no claim to predict exact aircraft."""
+    if len(prediction)!=24 or not forecast_time or not 0<=ts-forecast_time<600:return None,False
+    tm=time.localtime(ts);hour=tm.tm_hour
+    current=prediction[hour]
+    lead=cfg.get('prewake_minutes',10)
+    if lead and tm.tm_min>=60-lead:
+        nxt=prediction[(hour+1)%24]
+        sufficient=(nxt.get('days',0)>=cfg['min_days'] and nxt.get('rate_p90') is not None and nxt.get('aircraft_p90') is not None)
+        if sufficient:
+            rates=[nxt.get('rate_p90'),nxt.get('rx2_rate_p90')]
+            aircraft=[nxt.get(k) for k in ('aircraft_p90','rx2_aircraft_p90','union_p90')]
+            if any(v is not None and v>cfg['max_rate'] for v in rates) or any(v is not None and v>cfg['max_aircraft'] for v in aircraft):
+                return current,True
+        elif cfg['mode']!='aggressive':return None,False
+    return current,False

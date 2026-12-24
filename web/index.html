@@ -2,12 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DualSky · ADS-B Diversity Receiver</title><link rel="stylesheet" href="/style.css">
+<title>DualSky · ADS-B Diversity Receiver</title><link rel="icon" href="/icons/dualsky.ico"><link rel="preload" href="/fonts/Oxanium-Variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/fonts/ChakraPetch-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/fonts/IBMPlexMono-Medium.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div class="shell">
 <aside class="sidebar">
-  <div class="brand"><div class="brand-mark"><span></span><span></span><span></span><b></b></div><div><strong>DualSky</strong><small>ADS-B diversity receiver</small></div></div>
+  <div class="brand"><img class="brand-icon" src="/icons/radar-64.webp" alt="" width="44" height="44"><div><strong>DualSky</strong><small>ADS-B diversity receiver</small></div></div>
   <nav id="nav">
     <button class="active" data-tab="overview"><span>◈</span> Overview</button>
     <button data-tab="coverage"><span>◎</span> Range & coverage</button>
@@ -15,6 +18,8 @@
     <button data-tab="history"><span>≋</span> History</button>
     <button data-tab="capture"><span>◷</span> Capture & forecast</button>
     <button data-tab="cooperation"><span>⇄</span> Cooperative RF</button>
+    <button data-tab="rfLab"><span>▥</span> RF laboratory</button>
+    <button data-tab="feeder"><span>⇆</span> ADSB.im add-on</button>
     <button data-tab="diagnostics"><span>⌁</span> Diagnostics</button>
     <button data-tab="settings"><span>⚙</span> Configuration</button>
   </nav>
@@ -63,14 +68,42 @@
   </div>
   <div class="view hidden" id="cooperation">
     <div class="two-grid">
-      <section class="panel"><div class="panel-head"><h2>Aircraft handoffs</h2><span class="badge">SHADOW</span></div><div id="coopOwners"></div><p class="muted">Ownership never suppresses unique Beast frames or changes the MLAT clock.</p><div class="table-wrap"><table><thead><tr><th>Aircraft</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody id="coopHandoffs"></tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Aircraft handoffs</h2><span class="badge research">SHADOW</span></div><div id="coopOwners"></div><p class="muted">Ownership never suppresses unique Beast frames or changes the MLAT clock.</p><div class="table-wrap"><table><thead><tr><th>Aircraft</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody id="coopHandoffs"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge research">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
     </div>
-    <section class="panel below"><div class="panel-head"><h2>Decoder capabilities &amp; session tuning</h2><span class="badge">EXPERIMENTAL</span></div><div class="two-grid" id="coopDecoders"></div><p class="muted">Gain, phase and range commands target a healthy non-elected receiver only. Existing stock decoders continue normally. Hardware changes are session-only; configuration remains the restart baseline. The target is excluded from MLAT for the settling interval.</p><div id="coopTuneControls" class="toolbar"><select id="tuneReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><select id="tuneOp"><option value="gain">Gain (dB)</option><option value="phase">Phase enhancement (0/1)</option><option value="range">Range limit (nm)</option></select><input id="tuneValue" type="number" step="0.1" placeholder="Value"><button id="tuneApply" class="primary">Apply session trial</button></div><small class="muted" id="tuneHint"></small></section>
+    <section class="panel below"><div class="panel-head"><h2>Decoder capabilities &amp; session tuning</h2><span class="badge research">EXPERIMENTAL</span></div><div class="two-grid" id="coopDecoders"></div><p class="muted">Gain, phase and range commands target a healthy non-elected receiver only. Existing stock decoders continue normally. Hardware changes are session-only; configuration remains the restart baseline. The target is excluded from MLAT for the settling interval.</p><div id="coopTuneControls" class="toolbar"><select id="tuneReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><select id="tuneOp"><option value="gain">Gain (dB)</option><option value="phase">Phase enhancement (0/1)</option><option value="range">Range limit (nm)</option></select><input id="tuneValue" type="number" step="0.1" placeholder="Value"><button id="tuneApply" class="primary">Apply session trial</button></div><small class="muted" id="tuneHint"></small></section>
     <div class="two-grid below">
       <section class="panel"><h2>Gain study</h2><div id="gainStudy"></div><div class="table-wrap"><table><thead><tr><th>Gain RX1 / RX2</th><th>Windows</th><th>Mean diversity ratio</th><th>Frames/s per aircraft</th></tr></thead><tbody id="gainRows"></tbody></table></div><p class="muted">Observational windows grouped by traffic level. No automatic changes or causal performance claims.</p></section>
       <section class="panel"><h2>Cooperation settings</h2><div id="coopSettings"></div><div class="toolbar below"><button class="primary" id="saveCoop">Save settings</button></div><p class="muted">Candidate rate and experimental tuning capabilities take effect on each decoder's next restart. Restart the non-elected SDR first. Candidate storage is separate from accepted-frame capture.</p></section>
     </div>
+  </div>
+  <div class="view hidden" id="rfLab">
+    <div class="two-grid">
+      <section class="panel"><div class="panel-head"><div><h2>Reception advantage</h2><small>Active aircraft · direct receiver positions only</small></div><select id="rfGrouping"><option value="bearing">Bearing</option><option value="range">Range (nm)</option><option value="altitude">Altitude (ft)</option></select></div><div class="legend"><i class="swatch a"></i> RX1 only <i class="swatch c"></i> Shared <i class="swatch b"></i> RX2 only</div><div id="rfGroups" class="rf-groups"></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Message format mix</h2><small>Session Beast frame counts · not raw rejected candidates</small></div></div><div class="table-wrap"><table><thead><tr><th>Format</th><th>RX1</th><th>RX2</th></tr></thead><tbody id="rfFormats"></tbody></table></div></section>
+    </div>
+    <div class="two-grid below">
+      <section class="panel"><div class="panel-head"><h2>Historical reception</h2><span class="badge">FULL / FULL</span></div><div class="table-wrap"><table><thead><tr><th>Period</th><th>Observed min</th><th>RX1/s</th><th>RX2/s</th><th>Aircraft</th></tr></thead><tbody id="rfPeriods"></tbody></table>
+<h3>14-day reception by selected grouping</h3>
+<p class="muted">Aircraft-observations, not unique aircraft or transmissions. P95 columns are medians of each snapshot's direct range P95 (nm).</p>
+<div class="table-wrap"><table><thead><tr><th>Group</th><th>Snapshots</th><th>RX1 only</th><th>Shared</th><th>RX2 only</th><th>RX1 P95</th><th>RX2 P95</th></tr></thead><tbody id="rfHistoricGroups"></tbody></table></div>
+</div><p class="muted">Median values from healthy simultaneous observations only. Unobserved intervals are not filled in.</p><a href="/api/rf-lab" class="data-link" target="_blank" rel="noopener">Open RF report JSON</a></section>
+      <section class="panel"><div class="panel-head"><h2>Regression watch</h2><span class="badge research">OBSERVATIONAL</span></div><div id="rfAlerts"></div><p class="muted">Compares the last 30 minutes against comparable traffic bands from 14 days. Requires at least three baseline dates; relative changes do not establish cause.</p></section>
+    </div>
+    <div class="two-grid below">
+      <section class="panel"><div class="panel-head"><h2>MLAT clock observation</h2></div><div id="rfClocks"></div><p class="muted">Per-clock diagnostic counters, not cross-device time-of-arrival precision.</p></section>
+      <section class="panel"><div class="panel-head"><h2>Power & traffic outlook</h2></div><div id="rfPower"></div><p class="muted">Upcoming busy hours trigger a configurable pre-wake. The elected MLAT clock is protected by default. No physical power measurement.</p><a class="data-link" href="/metrics" target="_blank" rel="noopener">Prometheus metrics (/metrics)</a></section>
+    </div>
+    <section class="panel below"><div class="panel-head"><h2>Supervised A/B/A gain experiment</h2><span id="trialBadge" class="badge">IDLE</span></div><div class="two-grid"><div id="rfGain"></div><div id="trialFacts"></div></div><p class="muted">Three equal observation arms; compare against the other receiver in matched traffic bands. The target is kept out of MLAT election until restoration. No gain is saved automatically. Requires both modified decoders, experimental tuning and full-power reception.</p><div class="toolbar"><label>Minutes per arm <input id="trialMinutes" type="number" min="2" max="15" value="5"></label><button class="primary" id="trialStart">Run supervised trial</button><button class="secondary" id="trialCancel">Cancel &amp; restore</button><button class="secondary" id="rfTune">Manual session tuning</button></div><div id="trialResult"></div></section>
+    <section class="panel below"><div class="panel-head"><div><h2>Conditional reception</h2><small>Last five minutes · simultaneous full-power union payloads</small></div></div><div class="table-wrap"><table><thead><tr><th>Format</th><th>Observed union</th><th>Shared</th><th>RX1 only</th><th>RX2 only</th><th>RX1 detection*</th><th>RX2 detection*</th></tr></thead><tbody id="conditionalRows"></tbody></table></div><p id="conditionalNote" class="muted"></p></section>
+  </div>
+  <div class="view hidden" id="feeder">
+    <div class="two-grid">
+      <section class="panel"><div class="panel-head"><div><h2>ADSB.im receiver</h2><small>Read-only tar1090/readsb telemetry</small></div><span class="badge" id="feederState">DISABLED</span></div><div id="feederFacts"></div><div id="feederErrors"></div><p class="muted">Local feeder aircraft are not evidence of delivery to individual aggregators. MLAT feedback remains separate.</p></section>
+      <section class="panel"><div class="panel-head"><h2>Connection</h2></div><div class="field"><label for="feederURL">tar1090 base URL</label><input id="feederURL" type="url" placeholder="http://10.0.0.43/tar1090"></div><div class="field"><label for="feederInterval">Poll interval (seconds)</label><input id="feederInterval" type="number" min="15" max="300" value="30"></div><label><input id="feederEnabled" type="checkbox"> Enable optional ADSB.im add-on</label><div class="toolbar below"><button id="saveFeeder" class="primary">Save connection</button></div><p class="muted">Private IPv4 HTTP only. No login, tokens, file edits, remote commands or automatic aggregator enrollment.</p><a href="https://github.com/adsbim/adsb-feeder-image" target="_blank" rel="noopener" class="data-link">ADSB.im project</a></section>
+    </div>
+    <section class="panel below"><div class="panel-head"><div><h2>Official ADSB.im installation</h2><small>Independent upstream releases · optional install kit for Debian Linux</small></div><span class="badge" id="addonTag">NOT CHECKED</span></div><div id="addonFacts"></div><p class="muted">Already running ADSB.im? Keep your installation and its identities. For a new VM, check the official release and download its exact tagged installer with transfer checksums and instructions. DualSky never runs remote root scripts or modifies existing installations.</p><div class="toolbar"><button class="primary" id="addonCheck">Check official release</button><button class="secondary" id="addonKit">Download Linux install kit</button><a id="addonReleaseLink" class="data-link" href="https://github.com/adsbim/adsb-feeder-image/releases" target="_blank" rel="noopener">Official release page</a></div><details class="below"><summary>Official VM / SBC images</summary><div id="addonAssets"></div></details></section>
+    <section class="panel below"><div class="panel-head"><h2>Station data flow</h2></div><div class="flow-diagram"><div><strong>DUALSKY</strong><small>RX1 + RX2</small></div><div class="flow-ports"><span id="flowCombined"></span><span id="flowMLAT"></span></div><div><strong>ADSB.im</strong><small>Ultrafeeder / MLAT clients</small></div></div><div class="flow-return">← Read-only JSON telemetry / existing MLAT feedback bridge</div><p class="muted">Use the combined output for ADS-B and the elected single-clock stream for MLAT. The add-on does not modify either stream.</p></section>
   </div>
   <div class="view hidden" id="diagnostics">
     <div class="two-grid" id="diagnosticCards"></div>

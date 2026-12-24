@@ -1,4 +1,4 @@
-# DualSky 1.4.2 prototype — cooperative reception
+# DualSky 1.4.3.1 prototype — reception laboratory
 
 **Windows:** use the [one-click installer in Releases](https://github.com/Memeverze/DualSky/releases) for an embedded Python runtime and the modified decoder. For an in-place upgrade, stop DualSky, back up the existing folder, then select that folder in Setup. Existing configuration, DLLs and history are preserved; no USB driver or feeder changes are made.
 
@@ -8,7 +8,24 @@ in [COOPERATIVE.md](COOPERATIVE.md). Older packaged releases contained these
 dependencies; this repository deliberately does not commit runtime binaries,
 receiver logs, databases, station settings or captures.
 
-New in this prototype: recoverable rolling capture, local data directory,
+The 1.4.3.1 UI refresh uses local Oxanium, Chakra Petch and IBM Plex Mono
+fonts with their OFL licenses; the same blue console and receiver colors
+are enhanced with restrained semantic telemetry highlights. No network
+font requests, no changes to decoder logic or feeder routing.
+
+New in 1.4.3: optional official-source ADSB.im add-on, read-only Prometheus
+`/metrics`, supervised non-MLAT A/B/A tuner experiments, predictive pre-wake
+with elected-clock protection, 14-day directional RF history, conditional
+Mode S reception estimates, native shadow peer ICAO hints and offline Beast
+merge replay. Read [ROADMAP-1.4.3.md](ROADMAP-1.4.3.md) for configuration,
+limits and next research steps. Do not use the combined output for MLAT.
+
+Replay sealed capture files offline:
+```powershell
+python replay_lab.py --help
+```
+
+Retained from 1.4.2: recoverable rolling capture, local data directory,
 shadow aircraft handoffs, bounded candidate telemetry, shared-ICAO shadow
 analysis, CRC-consistent recovery hypotheses, opt-in non-elected live tuning
 and gain study. See [COOPERATIVE.md](COOPERATIVE.md) and the
@@ -204,3 +221,7 @@ Launch `Run-Tests.cmd` or run `python -m unittest discover -s tests -v` from the
 - **Feeder won't connect:** use the Windows node LAN IP, not the VM's localhost or the decoder's internal ports. Check firewall and VM networking. On Windows, Test-NetConnection <Windows-node-IP> -Port 30005 from another Windows LAN client verifies TCP reachability, but not valid message decoding.
 - **MLAT warnings:** connect its input to TCP 30015 or 30025, rather than merged 30005.
 - **Performance:** increase poll_seconds / sample_seconds if the node is CPU constrained. The oversampler and DC filter are CPU-intensive; both decoders share USB and host resources. Use independent comparison to decide whether the second antenna adds useful coverage.
+
+### 1.4.3 development branch
+
+See [the development roadmap](ROADMAP-1.4.3.md) for the new RF laboratory, icon refresh, optional ADSB.im companion, read-only metrics and experimental rejected-bit telemetry. This branch is not a new Windows release. The installed 1.4.2 native decoder and installer remain the tested production baseline.

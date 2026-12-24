@@ -8,7 +8,7 @@
 [Setup]
 AppId={{20B5E6E8-1214-44CB-9E0B-1DEF0C0DFB42}
 AppName=DualSky
-AppVersion=1.4.2-prototype
+AppVersion=1.4.3.1-prototype
 AppPublisher=Memeverze
 AppPublisherURL=https://github.com/Memeverze/DualSky
 AppSupportURL=https://github.com/Memeverze/DualSky/issues
@@ -24,11 +24,12 @@ AllowNoIcons=yes
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputPath}
-OutputBaseFilename=DualSky-1.4.2-Prototype-Setup-x64
+OutputBaseFilename=DualSky-1.4.3.1-Prototype-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\python\python.exe
+SetupIconFile={#StageDir}\web\icons\dualsky.ico
+UninstallDisplayIcon={app}\web\icons\dualsky.ico
 InfoBeforeFile={#StageDir}\INSTALL.txt
 SetupLogging=yes
 
@@ -54,9 +55,9 @@ Source: "{#StageDir}\decoder\*.dll"; DestDir: "{app}\decoder"; Flags: onlyifdoes
 Source: "{#StageDir}\decoder\README.md"; DestDir: "{app}\decoder"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"
+Name: "{group}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\web\icons\dualsky.ico"
 Name: "{group}\Uninstall DualSky"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\web\icons\dualsky.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Start-DualSky.cmd"; Description: "Launch DualSky"; WorkingDir: "{app}"; Flags: postinstall shellexec skipifsilent; Check: CanLaunch

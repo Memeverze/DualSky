@@ -18,13 +18,13 @@ import threading
 import time
 
 DEFAULT = {'candidate_rate':200,'experimental_tuning':False,
-           'candidate_capture':False,'candidate_cap_mib':256,
+           'candidate_capture':False,'candidate_cap_mib':256,'softbits':False,'peer_hints':False,
            'owner_hold_s':15,'owner_margin':8,'gain_trials':'off'}
 
 def validate_cooperative(cfg):
     c=cfg.setdefault('cooperative',{})
     for k,v in DEFAULT.items(): c.setdefault(k,v)
-    for k in ('experimental_tuning','candidate_capture'):
+    for k in ('experimental_tuning','candidate_capture','softbits','peer_hints'):
         if type(c[k]) is not bool: raise ValueError(f'{k} must be boolean')
     for k,lo,hi in [('candidate_rate',0,1000),('candidate_cap_mib',16,4096),
                     ('owner_hold_s',5,120),('owner_margin',1,50)]:
@@ -52,21 +52,46 @@ def explicit_icao(p):
 def ap_address(p):
     df=p[0]>>3
     if (len(p)==7 and df in (0,4,5)) or (len(p)==14 and df in (16,20,21,24)):
-        return modes_crc(p)
+        # Native checksum convention: remainder of data bytes XOR transmitted AP.
+        return modes_crc(p[:-3]) ^ int.from_bytes(p[-3:],'big')
     return None
 
 def candidate_parse(f):
     # C message: sequence, raw 12 MHz ticks, actual whole bits, stage,
     # score/result, phase trial, corrected bits, bytes. Never infer missing bytes.
-    if len(f)!=8: raise ValueError('candidate field count')
+    if len(f) not in (8,9): raise ValueError('candidate field count')
     seq,ticks,bits,stage,metric,phase,corrected=(int(f[0]),int(f[1],16),*map(int,f[2:7]))
     raw=bytes.fromhex(f[7])
     if not (1<=seq<=0xffffffff and 0<=ticks<2**64 and bits in range(8,113,8)
             and len(raw)*8==bits and stage in (0,1,2,3)
             and -1<=phase<=10 and -1<=corrected<=2 and -100000<=metric<=100000):
         raise ValueError('invalid candidate')
-    return {'seq':seq,'ticks':ticks,'bits':bits,'stage':stage,'metric':metric,
+    result={'seq':seq,'ticks':ticks,'bits':bits,'stage':stage,'metric':metric,
             'phase':phase,'corrected':corrected,'raw':raw}
+    if len(f)==9:
+        confidence=[v if v<128 else v-256 for v in bytes.fromhex(f[8])]
+        if stage not in (0,1) or bits not in (56,112) or len(confidence)!=bits or any(v==-128 for v in confidence):
+            raise ValueError('Invalid soft-bit confidence')
+        if any((v>0)!=bool(raw[i//8]&(128>>(i%8))) for i,v in enumerate(confidence)):
+            raise ValueError('Soft-bit signs disagree with hard candidate')
+        result['confidence']=confidence
+    return result
+
+def recover_soft(a,b,ca,cb):
+    """Shadow-only bounded vote. Confidence is packet-relative, not calibrated LLR.
+    Reject ties, header mismatch, missing CRC or already-good input. Does not
+    identify a physical transmission, and has no reference to either fan-out.
+    """
+    if not ca or not cb or len(a)!=14 or len(b)!=14 or len(ca)!=112 or len(cb)!=112 or a[:4]!=b[:4] or a[0]>>3!=17:
+        return None
+    if modes_crc(a)==0 or modes_crc(b)==0 or not 2<= (int.from_bytes(a,'big')^int.from_bytes(b,'big')).bit_count()<=4:return None
+    out=bytearray(a)
+    for i,(x,y) in enumerate(zip(ca,cb)):
+        if (x>0)==(y>0):continue
+        if abs(x)==abs(y):return None
+        if (y>0)==(abs(y)>abs(x)):out[i//8]|=128>>(i%8)
+        else:out[i//8]&=255^(128>>(i%8))
+    return bytes(out) if explicit_icao(bytes(out)) is not None else None
 
 def recover_pair(a,b):
     """Conservative experimental candidate consensus for complete DF17 only.
@@ -165,16 +190,24 @@ class Cooperation:
         self.cache=[{},{}];self.pending=[collections.deque(maxlen=512),collections.deque(maxlen=512)]
         self.counts=[collections.Counter(),collections.Counter()]
         self.shadow_pairs=0;self.ambiguous=0;self.shadow_recovered=0
+        self.soft_recovered=0;self.soft_seen={}
         self.recent=collections.deque(maxlen=100);self.shadow_seen={};self.next_cache_cleanup=0
     def reset_receiver(self,rx):
         with self.lock:
             self.cache[rx].clear();self.pending[rx].clear()
             self.prev[rx].clear();self.rates[rx].clear()
+    def peer_hints(self,rx,now=None):
+        now=time.monotonic() if now is None else now
+        with self.lock:
+            peer=self.cache[1-rx];local=self.cache[rx]
+            return [(a,min(120,int(120-(now-t)))) for a,t in sorted(peer.items(),key=lambda x:-x[1])
+                    if 0<=now-t<119 and now-local.get(a,-1000)>120][:16]
     def observe(self,rx,c,now=None):
         now=time.monotonic() if now is None else now
         raw=c['raw']; stage=c['stage']
         with self.lock:
             self.counts[rx]['received']+=1
+            if c.get('confidence') is not None:self.counts[rx]['softbit_candidates']+=1
             self.counts[rx]['accepted' if stage==2 else 'rejected']+=1
             # Expire per receiver at 120s; cap independently; preserve provenance.
             if now>=self.next_cache_cleanup:
@@ -194,13 +227,17 @@ class Cooperation:
                 p=self.pending[1-rx]
                 while p and now-p[0][0]>.12:p.popleft()
                 if len(raw)==14 and raw[0]>>3==17 and any(now-cache.get(int.from_bytes(raw[1:4],'big'),-1000)<=120 for cache in self.cache):
-                    matches=[]
+                    matches=[];soft_matches=[]
                     # Deduplicate repeated phase trials yielding same hypothesis.
-                    for t,b in p:
+                    for t,b,confidence in p:
                         if not 0<=now-t<=.12 or b[:4]!=raw[:4]:continue
-                        if (int.from_bytes(raw,'big')^int.from_bytes(b,'big')).bit_count()!=2:continue
-                        recovered=recover_pair(raw,b)
-                        if recovered is not None:matches.append(recovered)
+                        differences=(int.from_bytes(raw,'big')^int.from_bytes(b,'big')).bit_count()
+                        if differences==2:
+                            recovered=recover_pair(raw,b)
+                            if recovered is not None:matches.append(recovered)
+                        if 2<=differences<=4 and c.get('confidence') and confidence:
+                            recovered=recover_soft(raw,b,c['confidence'],confidence)
+                            if recovered is not None:soft_matches.append(recovered)
                     unique=set(matches)
                     if len(unique)>1:self.ambiguous+=1
                     elif len(unique)==1:
@@ -210,7 +247,14 @@ class Cooperation:
                         if now-self.shadow_seen.get(h,-1000)>.5:
                             self.shadow_seen[h]=now;self.shadow_recovered+=1
                             self.recent.appendleft({'ts':time.time(),'hex':h,'classification':'shadow CRC-consistent hypothesis'})
-                    self.pending[rx].append((now,raw))
+                    soft_unique=set(soft_matches)
+                    if len(soft_unique)==1 and (not unique or unique==soft_unique):
+                        h=next(iter(soft_unique)).hex()
+                        if len(self.soft_seen)>=4096:self.soft_seen.clear()
+                        if now-self.soft_seen.get(h,-1000)>.5:
+                            self.soft_seen[h]=now;self.soft_recovered+=1
+                            self.recent.appendleft({'ts':time.time(),'hex':h,'classification':'soft-bit CRC-consistent shadow hypothesis'})
+                    self.pending[rx].append((now,raw,c.get('confidence')))
         if self.journal:
             self.journal.offer({'utc_ns':time.time_ns(),'host_mono_ns':time.monotonic_ns(),
                                'rx':rx,**{k:v for k,v in c.items() if k!='raw'},'raw':raw.hex()})
@@ -266,7 +310,7 @@ class Cooperation:
             return {'mode':'shadow','ownership':owners,'handoffs':self.handoff_count,
                     'recent_handoffs':list(self.handoffs)[:12],'candidates':[dict(c) for c in self.counts],
                     'verified_cache':[sum(now-t<=120 for t in c.values()) for c in self.cache],
-                    'shadow_pairs':self.shadow_pairs,'shadow_recovered':self.shadow_recovered,
+                    'shadow_pairs':self.shadow_pairs,'shadow_recovered':self.shadow_recovered,'soft_recovered':self.soft_recovered,
                     'ambiguous':self.ambiguous,'hypotheses':list(self.recent)[:10],
                     'journal':self.journal.info() if self.journal else None}
 
@@ -277,13 +321,15 @@ class DecoderLink:
         self.secret=secrets.token_hex(16);self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.socket.bind(('127.0.0.1',0));self.socket.settimeout(.2)
         self.stop=threading.Event();self.cv=threading.Condition();self.peer=None
-        self.status=None;self.gains=[];self.seen=0;self.last_seq=0;self.sequence_gaps=0;self.errors=0
+        self.status=None;self.gains=[];self.seen=0;self.peer_cache=None;self.peer_cache_seen=0;self.last_seq=0;self.sequence_gaps=0;self.errors=0
         self.nonce=secrets.randbelow(1000000);self.pending=None;self.ack=None
         self.thread=threading.Thread(target=self.run,daemon=True,name=f'rx{rx+1}-candidate');self.thread.start()
     def env(self):
         return {**os.environ,'DUALSKY_TOKEN':self.secret,
                 'DUALSKY_EVENT_PORT':str(self.socket.getsockname()[1]),
                 'DUALSKY_CANDIDATE_RATE':str(self.settings['candidate_rate']),
+                'DUALSKY_SOFTBITS':str(int(self.settings.get('softbits',False))),
+                'DUALSKY_PEER_HINTS':str(int(self.settings.get('peer_hints',False))),
                 'DUALSKY_EXPERIMENTAL_TUNING':str(int(self.settings['experimental_tuning']))}
     def run(self):
         while not self.stop.is_set():
@@ -308,6 +354,13 @@ class DecoderLink:
                     if any(not -100<=g<=600 for g in gains):raise ValueError('gain steps')
                     with self.cv:
                         if self.peer==peer:self.gains=sorted(set(gains))
+                elif f[2]=='P' and len(f)==7:
+                    cached,updates,checks,hits=map(int,f[3:])
+                    if not 0<=cached<=256 or min(updates,checks,hits)<0 or hits>checks:raise ValueError('Invalid peer diagnostic status')
+                    with self.cv:
+                        if self.peer==peer:
+                            self.peer_cache={'cached':cached,'updates':updates,'checks':checks,'hits':hits}
+                            self.peer_cache_seen=time.monotonic()
                 elif f[2]=='C':
                     c=candidate_parse(f[3:])
                     with self.cv:
@@ -324,6 +377,13 @@ class DecoderLink:
                             self.ack={'rc':rc,'actual':actual,'op':op};self.cv.notify_all()
             except (ValueError,UnicodeError,TypeError,OverflowError):
                 self.errors+=1
+    def send_hints(self,hints):
+        with self.cv:
+            if self.pending or not self.peer or not self.peer_cache or time.monotonic()-self.peer_cache_seen>4:return
+            for address,ttl in hints[:16]:
+                if not 0<address<0xffffff or not 1<=ttl<=120:continue
+                try:self.socket.sendto(f'DS1 {self.secret} H {address:06x} {ttl}'.encode('ascii'),self.peer)
+                except OSError:break
     def request(self,op,value,timeout=3):
         if op not in ('gain','phase','range') or type(value) is not int:raise ValueError('Invalid control')
         with self.cv:
@@ -343,7 +403,7 @@ class DecoderLink:
             age=time.monotonic()-self.seen if self.seen else None
             return {'available':age is not None and age<=4,'age_s':round(age,1) if age is not None else None,
                     'status':dict(self.status) if self.status else None,'gain_steps_db':[g/10 for g in self.gains],
-                    'sequence_gaps':self.sequence_gaps,'parse_errors':self.errors}
+                    'sequence_gaps':self.sequence_gaps,'parse_errors':self.errors,'peer_cache':dict(self.peer_cache) if self.peer_cache and time.monotonic()-self.peer_cache_seen<=4 else None}
     def close(self):
         self.stop.set()
         with self.cv:self.cv.notify_all()

@@ -26,12 +26,18 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from beast import BeastParser, Diversity, Fanout
+from feeder import validate_feeder, poll as poll_feeder, compare as compare_feeder
+from adsbim_addon import latest as latest_adsbim, make_kit as adsbim_kit
+from prometheus import exposition
+from experiments import GainTrial
+from diversity_lab import Conditional
+from rf_lab import grouped, report as rf_report, gain_plan, label_frame, operations
 from geometry import range_bearing, percentile, sectors, alt_bin
 from winjob import WindowsJob
 from usb_topology import snapshot as usb_topology_snapshot
 from capture import Capture, Timing
 from cooperative import Cooperation, DecoderLink, CandidateJournal, GainStudy, validate_cooperative
-from analytics import validate_settings, forecast, DualPowerPolicy
+from analytics import validate_settings, forecast, DualPowerPolicy, forecast_guard
 from mlat_router import validate_mlat, ModeSQuality, Selector, MlatRouter
 from mlat_composite import CompositeQuality
 from mlat_feedback_bridge import fetch_feedback
@@ -39,7 +45,7 @@ from enrichment import registry_load, fetch as fetch_positions, correlate
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.2-prototype"
+VERSION = "1.4.3.1-prototype"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -96,7 +102,7 @@ def validate(cfg):
         raise ValueError('Port conflict or invalid port. All internal, Beast and dashboard ports must be distinct.')
     if not 1 <= cfg['poll_seconds'] <= 30 or not 5 <= cfg['sample_seconds'] <= 600 or not 1 <= cfg['retention_days'] <= 365 or not 5 <= cfg['aircraft_ttl_seconds'] <= 120:
         raise ValueError('Invalid poll/sample/retention/aircraft TTL settings.')
-    return validate_cooperative(validate_settings(cfg))
+    return validate_feeder(validate_cooperative(validate_settings(cfg)))
 
 def decoder_command(cfg, index, data_dir=None, *, device_index=None, net_only=False):
     """Build arguments accepted by TPainter v1.15-dev on Windows.
@@ -194,6 +200,7 @@ class Receiver:
         self.error = None
         self.poll_error = None
         self.frames = self.bytes = self.connections = 0
+        self.formats=collections.Counter()
         self.rate = 0.
         self.signal_avg = None
         self.signal_sum = 0.
@@ -465,6 +472,7 @@ class Receiver:
                                 break
                             self.last_frame=time.time()
                             self.frames+=len(frames)
+                            self.formats.update(label_frame(f) for f in frames)
                             self.signal_sum+=sum(f.dbfs for f in frames)
                             self.signal_avg=round(self.signal_sum/self.frames,1)
                         for frame in frames:
@@ -571,7 +579,7 @@ class Receiver:
                 'state':state,'connected':self.connected,'pid':self.proc.pid if self.proc else None,
                 'uptime':round(now-self.process_start) if self.process_start else None,
                 'restarts':self.restart_count,'connections':self.connections,'frames':self.frames,
-                'bytes':self.bytes,'rate':round(self.rate,1),'selected':self.selected,
+                'formats':dict(self.formats),'bytes':self.bytes,'rate':round(self.rate,1),'selected':self.selected,
                 'avg_beast_dbfs':self.signal_avg,'last_frame_age':round(now-self.last_frame,1) if self.last_frame else None,
                 'http_age':round(now-self.last_http,1) if self.last_http else None,'error':self.error,'poll_error':self.poll_error,
                 'aircraft':len(aircraft),'session_unique':len(self.session_hex),'positions':len(values),
@@ -588,7 +596,7 @@ class Receiver:
 
 class App:
     def __init__(self,cfg,config_path,demo=False,data_dir=None):
-        self.cfg=validate_cooperative(validate_mlat(validate_settings(cfg)))
+        self.cfg=validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))
         self.config_path=config_path
         self.demo=demo
         self.lock=threading.RLock()
@@ -604,6 +612,18 @@ class App:
         self.candidate_journal=CandidateJournal(self.data_dir/'candidates',cfg['cooperative'])
         self.cooperation=Cooperation(self.candidate_journal if not demo else None)
         self.gain_study=GainStudy()
+        self.feeder_doc=None
+        self.addon_release=None
+        self.addon_lock=threading.Lock()
+        self.rf_report=None
+        self.gain_trial=GainTrial()
+        self.conditional=Conditional()
+        self.trial_recorded=None
+        self.next_hints=0
+        try:
+            saved=json.loads((self.data_dir/'last-gain-trial.json').read_text(encoding='utf-8'))
+            if isinstance(saved,dict):self.gain_trial.last_result=saved;self.trial_recorded=saved
+        except (OSError,ValueError):pass
         self.tune_until=[0.,0.]
         self.last_live_tune=[None,None]
         self.power_policy=DualPowerPolicy()
@@ -776,6 +796,8 @@ class App:
             threading.Thread(target=self.analytics_loop,daemon=True,name='forecast').start()
             threading.Thread(target=self.enrichment_loop,daemon=True,name='enrichment').start()
             threading.Thread(target=self.feedback_loop,daemon=True,name='mlat-feedback').start()
+            threading.Thread(target=self.feeder_loop,daemon=True,name='adsbim-feeder').start()
+            threading.Thread(target=self.trial_loop,daemon=True,name='gain-experiment').start()
         self.event('DualSky started' + (' in offline demo mode; no RF or Beast output' if self.demo else ''))
 
     def merge_loop(self):
@@ -810,6 +832,9 @@ class App:
             self.receivers[i].selected+=1
             self.output_by_receiver[i]+=1
             self.duplicates+=int(matched)
+            sig=self.conditional_signature()
+            if sig is not None and self.conditional.signature==sig and frame.kind in (0x32,0x33):
+                self.conditional.offer(i,frame,matched)
 
     def snapshot(self):
         with self.lock:
@@ -865,14 +890,20 @@ class App:
                                'power':{'profile':self.receivers[1].profile,'profiles':[r.profile for r in self.receivers],'target_profiles':list(self.power_policy.profiles),'reason':self.power_transition_reason or self.power_policy.reason,
                                         'manual_override_seconds':max(0,round(self.power_override_until-time.monotonic()))},
                                'enrichment':{'positions':len(self.external_positions),'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
+        with self.lock:
+            snap['feeder']=compare_feeder(self.feeder_doc,self.cfg['feeder'],[a['hex'] for a in snap['aircraft']],now)
+            snap['rf_lab']={'groups':grouped(snap['aircraft']),'history':copy.deepcopy(self.rf_report),'gain_plan':gain_plan(snap),'operations':operations(snap),
+                            'trial':self.gain_trial.view(mono),'conditional':self.conditional.info(mono) if self.conditional.signature is not None and self.conditional.signature==self.conditional_signature() else {'window_seconds':300,'observed_bins':0,'rows':[],'note':'Need simultaneous full-power reception with deduplication enabled'}}
+            snap['feeder']['upstream']=copy.deepcopy(self.addon_release) if self.cfg['feeder']['enabled'] else None
         return snap
 
     def compact(self,snap):
-        return {'ts':snap['ts'],'rx':[dict((k,r[k]) for k in ('rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age','rate','p50_nm','peak_nm','peak_hex','coverage','live_coverage','strong_signals','samples_processed','unknown_icao','restarts','connections','frames','selected')) for r in snap['receivers']],
+        return {'ts':snap['ts'],'rx':[dict((k,r[k]) for k in ('rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age','rate','p50_nm','peak_nm','peak_hex','coverage','live_coverage','strong_signals','samples_processed','unknown_icao','restarts','connections','frames','selected','formats')) for r in snap['receivers']],
                 'union':snap['comparison']['union'],'shared':snap['comparison']['shared'],'only':snap['comparison']['only'],
                 'output_rate':snap['merge']['rate'],'duplicates':snap['merge']['duplicates'],'frames':snap['merge']['frames'],
                 'timing':snap['timing'],'capture':snap['capture'],'power':snap['analytics']['power'],'mlat':snap['mlat'],
-                'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','decoders','gain_study')}}
+                'rf_lab':{'trial':snap['rf_lab']['trial'],'tuning_exclusion_s':snap['cooperative']['tuning_exclusion_s'],'conditional':snap['rf_lab']['conditional'],'groups':snap['rf_lab']['groups']},
+                'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','soft_recovered','decoders','gain_study')}}
 
     def monitor(self):
         prev=time.monotonic()
@@ -891,7 +922,13 @@ class App:
                 last_out=self.merged
             prev=now
             snap=self.snapshot()
+            with self.lock:self.conditional.reset(self.conditional_signature() if all(self.receiver_healthy(r) and r['profile']=='full' for r in snap['receivers']) else None)
             self.gain_study.update(snap,now)
+            if not self.demo and now>=self.next_hints:
+                self.next_hints=now+5
+                with self.lock:links=[r.decoder_link if r.identity_verified and r.connected else None for r in self.receivers] if self.cfg['cooperative']['peer_hints'] else []
+                for i,link in enumerate(links):
+                    if link:link.send_hints(self.cooperation.peer_hints(i,now))
             for i,r in enumerate(snap['receivers']):
                 if last_states[i]!=r['state']:
                     self.event(f'RX{i+1}: {r["state"]}')
@@ -915,12 +952,105 @@ class App:
         while not self.stop.is_set():
             try:
                 pred=forecast(self.history.iter_recent(14*24))
+                rf=rf_report(self.history.iter_recent(14*24))
                 with self.lock:
-                    self.prediction=pred;self.forecast_time=time.time();self.forecast_error=None
+                    self.prediction=pred;self.forecast_time=time.time();self.forecast_error=None;self.rf_report=rf
             except (OSError,ValueError,KeyError,TypeError,sqlite3.Error) as exc:
                 with self.lock:
                     self.prediction=[];self.forecast_error=str(exc)
             self.stop.wait(300)
+
+    def feeder_loop(self):
+        last=None;next_poll=0
+        while not self.stop.is_set():
+            with self.lock: settings=dict(self.cfg['feeder'])
+            if settings!=last:next_poll=0;last=settings
+            if settings['enabled'] and time.monotonic()>=next_poll:
+                doc=poll_feeder(settings['url'])
+                with self.lock:
+                    if self.cfg['feeder']==settings:self.feeder_doc=doc
+                next_poll=time.monotonic()+settings['interval_seconds']
+            self.stop.wait(1)
+
+    def conditional_signature(self):
+        # Caller holds App.lock. Any merge setting/epoch/overflow invalidates window.
+        if self.gain_trial.active or any(time.monotonic()<t for t in self.tune_until) or self.cfg['beast']['mode']!='union' or self.cfg['beast']['dedup_ms']<=0 or not all(r.connected and r.identity_verified and r.profile=='full' for r in self.receivers):return None
+        return (self.cfg['beast']['dedup_ms'],self.overload,*[r.connections for r in self.receivers],*[r['gain'] for r in self.cfg['receivers']])
+
+    def check_addon(self):
+        with self.lock:
+            if not self.cfg['feeder']['enabled']:raise ValueError('Enable the optional ADSB.im add-on first')
+        if not self.addon_lock.acquire(blocking=False):raise ValueError('Official source request already running')
+        try:
+            release=latest_adsbim()
+            with self.lock:
+                if not self.cfg['feeder']['enabled']:raise ValueError('Add-on disabled during request')
+                self.addon_release=release
+            return release
+        finally:self.addon_lock.release()
+
+    def download_addon(self):
+        with self.lock:
+            if not self.cfg['feeder']['enabled'] or not self.addon_release:raise ValueError('Enable add-on and check the official release first')
+            release=copy.deepcopy(self.addon_release)
+        if not self.addon_lock.acquire(blocking=False):raise ValueError('Official source request already running')
+        try:return release['tag'],adsbim_kit(release)
+        finally:self.addon_lock.release()
+
+    def start_gain_trial(self,data):
+        with self.lock:
+            if self.power_transition is not None or self.rescan_pending or any(time.monotonic()<t for t in self.tune_until):raise ValueError('Wait for receiver transitions to finish')
+            if self.gain_trial.last_result is not None and self.gain_trial.last_result is not self.trial_recorded:raise ValueError('Wait for previous experiment result to be recorded')
+            self.gain_trial.start(self.snapshot(),data.get('minutes',5),time.monotonic())
+            self.trial_recorded=None
+            result=self.gain_trial.view(time.monotonic())
+        self.event('Supervised gain experiment started on RX'+str(result['receiver']+1))
+        return result
+
+    def cancel_gain_trial(self):
+        with self.lock:
+            self.gain_trial.cancel()
+            return self.gain_trial.view(time.monotonic())
+
+    def trial_loop(self):
+        while not self.stop.wait(1):
+            with self.lock:
+                if not self.gain_trial.active:continue
+                now=time.monotonic();snap=self.snapshot()
+                cmd=self.gain_trial.step(snap,now)
+                if cmd:
+                    kind,i,value=cmd;r=self.receivers[i];link=r.decoder_link
+                    elected=self.mlat_router.info()['selected']
+                    permitted=elected!=i and self.receiver_healthy(snap['receivers'][1-i])
+                    if kind=='restart':
+                        # Never restart the only usable receiver. Leave the saved
+                        # gain unchanged and show a persistent unresolved warning.
+                        if permitted and r.desired:
+                            r.identity_verified=False;r.generation+=1;r.wake.set()
+                            self.tune_until[i]=now+25
+                            self.event(f'RX{i+1}: guarded restart after uncertain rollback; configured baseline will be used')
+                        else:self.event(f'RX{i+1}: rollback unverified; restart deferred to preserve reception')
+                    else:
+                        permitted=(elected!=i and self.receiver_healthy(snap['receivers'][i]) and (kind=='restore' or permitted) and r.connections==self.gain_trial.epochs[i] and link is not None)
+                        self.tune_until[i]=now+25
+                        self.power_override_until=max(self.power_override_until,now+60)
+            if cmd and kind!='restart':
+                ack=None
+                if permitted:
+                    try:ack=link.request('gain',round(value*10))
+                    except (OSError,RuntimeError):pass
+                with self.lock:self.gain_trial.ack(kind,ack,time.monotonic())
+                self.event(f'RX{i+1}: trial {kind} '+('acknowledged' if ack and ack.get('rc')==0 else 'uncertain'))
+            with self.lock:
+                result=self.gain_trial.last_result if not self.gain_trial.active else None
+                if result is None or result is self.trial_recorded:continue
+                self.trial_recorded=result
+                self.power_override_until=max(self.power_override_until,time.monotonic()+60)
+                record=copy.deepcopy(result)
+            try:atomic_json(self.data_dir/'last-gain-trial.json',record)
+            except OSError as exc:self.event(f'Gain trial result persistence failed: {exc}')
+            self.capture.event({'type':'gain_trial','ts':time.time(),'result':record})
+            self.event('Gain experiment: '+record['reason'])
 
     def enrichment_loop(self):
         registry_at=0
@@ -979,7 +1109,7 @@ class App:
 
     def update_mlat(self,snap,now):
         with self.lock:
-            healthy=[self.receiver_healthy(r) and now>=self.tune_until[i] for i,r in enumerate(snap['receivers'])]
+            healthy=[self.receiver_healthy(r) and now>=self.tune_until[i] and not (self.gain_trial.active and self.gain_trial.target==i) for i,r in enumerate(snap['receivers'])]
         current=self.mlat_router.info()['selected']
         quality=snap['mlat']['quality']
         with self.lock:
@@ -992,27 +1122,21 @@ class App:
         epoch=snap['receivers'][target]['connections'] if target is not None else None
         # Recheck the live stream epoch just before election.
         with self.lock:
-            if target is not None and (self.receivers[target].connections!=epoch or not self.receivers[target].identity_verified or not self.receivers[target].connected or time.monotonic()<self.tune_until[target]):
+            if target is not None and (self.receivers[target].connections!=epoch or not self.receivers[target].identity_verified or not self.receivers[target].connected or time.monotonic()<self.tune_until[target] or (self.gain_trial.active and self.gain_trial.target==target)):
                 target=None;epoch=None
             if self.mlat_router.select(target,epoch,self.mlat_selector.reason,now):
                 self.event('MLAT single-clock source: '+(f'RX{target+1}' if target is not None else 'none')+'; '+self.mlat_selector.reason+'; clients reconnect and resynchronize')
 
     def update_power(self,snap,now):
         with self.lock:
-            if any(now<t for t in self.tune_until):return
-        hour=time.localtime(snap['ts']).tm_hour
+            if self.gain_trial.active or any(now<t for t in self.tune_until):return
         with self.lock:
-            pred=self.prediction[hour] if len(self.prediction)==24 and self.forecast_time and time.time()-self.forecast_time<600 else None
-            if pred and time.localtime(snap['ts']).tm_min>=50:
-                nxt=self.prediction[(hour+1)%24];p=self.cfg['power']
-                if nxt['days']<p['min_days'] or nxt['rate_p90'] is None or nxt['rate_p90']>p['max_rate'] or nxt['aircraft_p90']>p['max_aircraft']:
-                    # Conservative modes require the next hour to look quiet.
-                    if p['mode']!='aggressive':pred=None
-                    elif nxt['rate_p90'] is not None:pred=nxt
             p=self.cfg['power']
+            pred,prewake=forecast_guard(self.prediction,self.forecast_time,snap['ts'],p)
             selected=self.mlat_router.info()['selected']
-            protected=[bool(snap['outputs'][i+1]['clients']) or p.get(f'mlat_rx{i+1}',False) or self.cfg['mlat']['mode']==f'rx{i+1}' for i in (0,1)]
-            targets=self.power_policy.update(now,p,snap,pred,protected,selected,now<self.power_override_until)
+            protected=[bool(snap['outputs'][i+1]['clients']) or p.get(f'mlat_rx{i+1}',False) or self.cfg['mlat']['mode']==f'rx{i+1}' or (p['protect_elected'] and selected==i) for i in (0,1)]
+            targets=self.power_policy.update(now,p,snap,pred,protected,selected,now<self.power_override_until or prewake)
+            if prewake:self.power_policy.reason="Forecast pre-wake: impending busy hour"
             # Stage at most one restart; never stop/reconfigure a usable clock
             # until the alternative is available. Wake sleeping SDRs first.
             healthy=[self.receiver_healthy(r) for r in snap['receivers']]
@@ -1083,6 +1207,7 @@ class App:
         with self.lock:
             now=time.monotonic()
             if self.demo or not self.cfg['cooperative']['experimental_tuning']:raise ValueError('Experimental tuning is disabled')
+            if self.gain_trial.active:raise ValueError('Cancel the supervised gain experiment first')
             selected=self.mlat_router.info()['selected']
             if selected is None or selected==i:raise ValueError('Tune only the non-elected receiver while the other clock is elected')
             r=self.receivers[i];link=r.decoder_link
@@ -1115,6 +1240,7 @@ class App:
     def apply_settings(self, data):
         if self.demo: raise ValueError('Demo settings are read-only.')
         with self.lock:
+            if self.gain_trial.active:raise ValueError('Cancel the supervised gain experiment before changing configuration')
             before=copy.deepcopy(self.cfg)
             after=copy.deepcopy(self.cfg)
             if 'site' in data:
@@ -1129,9 +1255,10 @@ class App:
                 for k in ('mode','dedup_ms'):
                     if k in data['beast']: after['beast'][k]=data['beast'][k]
             for section,keys in [('capture',('max_gib','reserve_gib')),
-                                 ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
-                                 ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive')),
+                                 ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','softbits','peer_hints','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
+                                 ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive','prewake_minutes','protect_elected')),
                                  ('enrichment',('url','registry','max_age_seconds')),
+                                 ('feeder',('enabled','url','interval_seconds')),
                                  ('mlat',('mode','window_seconds','hold_seconds','cooldown_seconds','min_pairs','margin_db','min_rate_ratio','min_win_fraction','failover_silence_seconds','strategy','score_margin','feedback_url','feedback_max_age_seconds'))]:
                 if section in data:
                     for k in keys:
@@ -1139,6 +1266,9 @@ class App:
             validate(after)
             atomic_json(self.config_path,after)
             self.cfg=after
+            if before['feeder']!=after['feeder']:
+                self.feeder_doc=None
+                if not after['feeder']['enabled']:self.addon_release=None
             if before['mlat']['feedback_url']!=after['mlat']['feedback_url']:
                 self.feedback_doc=None;self.feedback_error=None;self.feedback_updated=None
             if before['power']['mode']!=after['power']['mode'] and after['power']['mode']!='off':self.power_override_until=0
@@ -1250,6 +1380,20 @@ def make_handler(app):
                     self.respond((ROOT/'web/style.css').read_bytes(),'text/css; charset=utf-8')
                 elif path=='/app.js':
                     self.respond((ROOT/'web/app.js').read_bytes(),'application/javascript; charset=utf-8')
+                elif path in ('/favicon.ico','/icons/dualsky.ico'):
+                    self.respond((ROOT/'web/icons/dualsky.ico').read_bytes(),'image/x-icon')
+                elif path in ('/icons/radar-16.png',*('/icons/radar-'+str(n)+'.webp' for n in (24,32,64,128,256,512))):
+                    self.respond((ROOT/'web'/path[1:]).read_bytes(),'image/png' if path.endswith('.png') else 'image/webp')
+                elif path in (
+                    '/fonts/Oxanium-Variable.ttf',
+                    '/fonts/ChakraPetch-Regular.ttf','/fonts/ChakraPetch-Medium.ttf','/fonts/ChakraPetch-SemiBold.ttf',
+                    '/fonts/IBMPlexMono-Regular.ttf','/fonts/IBMPlexMono-Medium.ttf',
+                    '/fonts/oxanium-OFL.txt','/fonts/chakrapetch-OFL.txt','/fonts/ibmplexmono-OFL.txt'):
+                    self.respond((ROOT/'web'/path[1:]).read_bytes(),'font/ttf' if path.endswith('.ttf') else 'text/plain; charset=utf-8')
+                elif path=='/api/rf-lab':
+                    self.respond(app.snapshot()['rf_lab'])
+                elif path=='/api/feeder':
+                    self.respond(app.snapshot()['feeder'])
                 elif path=='/api/state':
                     snap=app.snapshot()
                     snap['can_control']=self.local() and not app.demo
@@ -1297,6 +1441,8 @@ def make_handler(app):
                             content=f.read().decode('utf-8','replace')
                     else: content='No decoder log yet.'
                     self.respond({'log':content})
+                elif path in ('/metrics','/api/metrics'):
+                    self.respond(exposition(app.snapshot()),'text/plain; version=0.0.4; charset=utf-8')
                 elif path=='/api/health':
                     s=app.snapshot()
                     self.respond({'version':VERSION,'uptime':s['uptime'],'receivers':[r['state'] for r in s['receivers']],
@@ -1321,13 +1467,26 @@ def make_handler(app):
                 if self.path=='/api/control':
                     idx=data['receiver']; action=data['action']
                     if idx not in (0,1) or action not in ('start','stop','restart'): raise ValueError('Invalid action.')
-                    app.receivers[idx].command(action)
+                    with app.lock:
+                        if app.gain_trial.active:raise ValueError('Cancel the gain experiment first')
+                        app.receivers[idx].command(action)
                 elif self.path=='/api/settings':
                     app.apply_settings(data)
+                elif self.path=='/api/adsbim/check':
+                    self.respond(app.check_addon());return
+                elif self.path=='/api/adsbim/kit':
+                    tag,kit=app.download_addon()
+                    self.respond(kit,'application/zip',headers={'Content-Disposition':f'attachment; filename="ADSBim-{tag}-install-kit.zip"'});return
+                elif self.path=='/api/gain-trial/start':
+                    self.respond(app.start_gain_trial(data));return
+                elif self.path=='/api/gain-trial/cancel':
+                    self.respond(app.cancel_gain_trial());return
                 elif self.path=='/api/live-tune':
                     self.respond(app.live_tune(data));return
                 elif self.path=='/api/discover':
-                    with app.lock:active=app.radios_active()
+                    with app.lock:
+                        if app.gain_trial.active:raise ValueError('Cancel the gain experiment before USB rescan')
+                        active=app.radios_active()
                     if active and data.get('rescan') is True:
                         app.request_rescan('manual rescan')
                         self.respond({'queued':True})
@@ -1339,7 +1498,7 @@ def make_handler(app):
                 else:
                     self.respond({'error':'Not found'},code=404); return
                 self.respond({'ok':True})
-            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError, http.client.HTTPException) as exc:
                 self.respond({'error':str(exc)},code=400)
     return Handler
 
@@ -1472,7 +1631,7 @@ def main():
         finally:
             app.shutdown()
             server.server_close()
-    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError, http.client.HTTPException) as exc:
         print(f'DualSky startup error: {exc}',file=sys.stderr)
         sys.exit(1)
 
