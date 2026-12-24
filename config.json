@@ -1,0 +1,104 @@
+{
+  "site": {
+    "name": "ADSB node",
+    "latitude": null,
+    "longitude": null
+  },
+  "dashboard": {
+    "host": "127.0.0.1",
+    "port": 8099
+  },
+  "beast": {
+    "host": "0.0.0.0",
+    "port": 30005,
+    "dedup_ms": 45,
+    "mode": "union",
+    "receiver_ports": [
+      30015,
+      30025
+    ]
+  },
+  "decoder_exe": "decoder/dump1090.exe",
+  "poll_seconds": 2,
+  "sample_seconds": 30,
+  "retention_days": 30,
+  "aircraft_ttl_seconds": 35,
+  "receivers": [
+    {
+      "name": "RTL-SDR V3c • Official",
+      "device_identity": null,
+      "base_port": 31000,
+      "gain": 49.6,
+      "ppm": 0,
+      "max_range_nm": 300,
+      "fix": true,
+      "oversample": true,
+      "phase_enhance": true,
+      "measure_noise": true,
+      "dcfilter": true,
+      "enabled": true,
+      "extra_args": []
+    },
+    {
+      "name": "RTL-SDR V4 • Clone",
+      "device_identity": null,
+      "base_port": 32000,
+      "gain": 49.6,
+      "ppm": 0,
+      "max_range_nm": 300,
+      "fix": true,
+      "oversample": true,
+      "phase_enhance": true,
+      "measure_noise": true,
+      "dcfilter": true,
+      "enabled": true,
+      "extra_args": []
+    }
+  ],
+  "capture": {
+    "max_gib": 0,
+    "reserve_gib": 1
+  },
+  "power": {
+    "mode": "off",
+    "max_rate": 180,
+    "max_aircraft": 5,
+    "quiet_minutes": 2,
+    "max_sleep_minutes": 15,
+    "probe_minutes": 2,
+    "min_days": 3,
+    "mlat_rx2": false,
+    "mlat_rx1": false,
+    "max_exclusive": 1
+  },
+  "enrichment": {
+    "url": "",
+    "registry": "aircraft_registry.csv",
+    "max_age_seconds": 30
+  },
+  "mlat": {
+    "port": 30035,
+    "mode": "auto",
+    "window_seconds": 120,
+    "hold_seconds": 300,
+    "cooldown_seconds": 600,
+    "min_pairs": 60,
+    "margin_db": 2.0,
+    "min_rate_ratio": 0.85,
+    "min_win_fraction": 0.6,
+    "failover_silence_seconds": 30,
+    "strategy": "shadow",
+    "score_margin": 8.0,
+    "feedback_url": "",
+    "feedback_max_age_seconds": 10800
+  },
+  "cooperative": {
+    "candidate_rate": 200,
+    "experimental_tuning": false,
+    "candidate_capture": false,
+    "candidate_cap_mib": 256,
+    "owner_hold_s": 15,
+    "owner_margin": 8,
+    "gain_trials": "off"
+  }
+}

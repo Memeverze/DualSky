@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+demo-data/
+*.sqlite3*
+*.log
+*.zip
+*.partial
+*.dsc.gz
+*.events.jsonl.gz
+decoder/*
+!decoder/README.md
+config.local.json
