@@ -47,14 +47,50 @@ jobs:
         run: ./installer/build.ps1 -OutputDirectory ./installer-dist
       - name: Test fresh install, decoder runtime, upgrade and uninstall
         shell: pwsh
-        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.3-Prototype-Setup-x64.exe
+        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.3.1-Prototype-Setup-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DualSky-Windows-Installer
           path: installer-dist/*
           if-no-files-found: error
+  ui-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact SHA-256 or SHA-1 application revision
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "${#GITHUB_SHA}" = 64 ]; then format=sha256; else format=sha1; fi
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          unset auth CHECKOUT_TOKEN
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install dev-only visual test dependencies
+        shell: bash
+        run: |
+          python -m pip install playwright==1.56.0
+          if ! command -v google-chrome && ! command -v google-chrome-stable && ! command -v chromium; then
+            python -m playwright install --with-deps chromium
+          fi
+      - name: Verify rendered dashboard and capture desktop/mobile screenshots
+        run: python tests/ui_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DualSky-UI-review
+          path: ui-screenshots/*.png
+          if-no-files-found: warn
   publish:
-    needs: build-and-test
+    needs: [build-and-test, ui-check]
     if: github.ref == 'refs/heads/prototype/v1.4.3' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     permissions:
@@ -73,14 +109,14 @@ jobs:
           set -eu
           cd release
           sha256sum --check SHA256SUMS.txt
-          tag=v1.4.3-prototype
+          tag=v1.4.3.1-prototype
           # Never replace a pre-existing release asset or move a tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::Release already exists. Refusing to overwrite it."
             exit 1
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title 'DualSky v1.4.3 Prototype — Windows Installer' \
+            --title 'DualSky v1.4.3.1 Prototype — Windows Installer' \
             --notes-file RELEASE-NOTES.md \
-            DualSky-1.4.3-Prototype-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
+            DualSky-1.4.3.1-Prototype-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
           gh release view "$tag" --json url,tagName,isPrerelease,assets

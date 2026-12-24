@@ -106,8 +106,8 @@ Copy-Item (Join-Path $PSScriptRoot 'RELEASE-NOTES.md') -Destination $output
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 6 not found on runner' }
 Invoke-Checked { & $compiler "/DStageDir=$stage" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'setup.iss') }
-$installer = Join-Path $output 'DualSky-1.4.3-Prototype-Setup-x64.exe'
+$installer = Join-Path $output 'DualSky-1.4.3.1-Prototype-Setup-x64.exe'
 if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Missing installer' }
-$assetNames = @('DualSky-1.4.3-Prototype-Setup-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
+$assetNames = @('DualSky-1.4.3.1-Prototype-Setup-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
 $assetNames | ForEach-Object { $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $output $_); "$($hash.Hash.ToLowerInvariant())  $_" } | Set-Content -Encoding ascii (Join-Path $output 'SHA256SUMS.txt')
 Write-Host "Installer size: $((Get-Item $installer).Length) bytes"

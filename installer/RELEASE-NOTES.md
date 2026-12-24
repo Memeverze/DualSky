@@ -1,6 +1,6 @@
-# DualSky 1.4.3 Prototype — Windows installer
+# DualSky 1.4.3.1 Prototype — Windows installer
 
-Download and run **DualSky-1.4.3-Prototype-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.3.1-Prototype-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -21,7 +21,14 @@ Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
 
-## New in 1.4.3
+## UI refresh in 1.4.3.1
+- Oxanium headings (500–700), Chakra Petch navigation and interface (400–600), IBM Plex Mono numeric telemetry (400–500).
+- Original locally bundled fonts with SIL OFL licenses and source blob checks; no Google Fonts requests at runtime.
+- Sharper dark-blue console, restrained grid texture, improved typography, table and input hierarchy, receiver accent colors.
+- Cyan RX1, amber RX2, lavender merged/research; green health or positive evidence, amber warning, red actual data/fault loss. Rejected-candidate sampling and negative RF dBFS values are not treated as faults.
+- No decoder binaries, RF algorithms, protocols, data schemas, station settings or feeder configuration changed in this UI patch.
+
+## Retained from 1.4.3
 - Angular UI and custom radar icons; per-direction/range/altitude RF laboratory.
 - 14-day matched traffic baseline, coverage history and regression observations.
 - Supervised non-elected adjacent-step gain trials with baseline restore.

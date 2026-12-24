@@ -45,7 +45,7 @@ from enrichment import registry_load, fetch as fetch_positions, correlate
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.3-prototype"
+VERSION = "1.4.3.1-prototype"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -1384,6 +1384,12 @@ def make_handler(app):
                     self.respond((ROOT/'web/icons/dualsky.ico').read_bytes(),'image/x-icon')
                 elif path in ('/icons/radar-16.png',*('/icons/radar-'+str(n)+'.webp' for n in (24,32,64,128,256,512))):
                     self.respond((ROOT/'web'/path[1:]).read_bytes(),'image/png' if path.endswith('.png') else 'image/webp')
+                elif path in (
+                    '/fonts/Oxanium-Variable.ttf',
+                    '/fonts/ChakraPetch-Regular.ttf','/fonts/ChakraPetch-Medium.ttf','/fonts/ChakraPetch-SemiBold.ttf',
+                    '/fonts/IBMPlexMono-Regular.ttf','/fonts/IBMPlexMono-Medium.ttf',
+                    '/fonts/oxanium-OFL.txt','/fonts/chakrapetch-OFL.txt','/fonts/ibmplexmono-OFL.txt'):
+                    self.respond((ROOT/'web'/path[1:]).read_bytes(),'font/ttf' if path.endswith('.ttf') else 'text/plain; charset=utf-8')
                 elif path=='/api/rf-lab':
                     self.respond(app.snapshot()['rf_lab'])
                 elif path=='/api/feeder':

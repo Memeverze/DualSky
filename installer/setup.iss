@@ -8,7 +8,7 @@
 [Setup]
 AppId={{20B5E6E8-1214-44CB-9E0B-1DEF0C0DFB42}
 AppName=DualSky
-AppVersion=1.4.3-prototype
+AppVersion=1.4.3.1-prototype
 AppPublisher=Memeverze
 AppPublisherURL=https://github.com/Memeverze/DualSky
 AppSupportURL=https://github.com/Memeverze/DualSky/issues
@@ -24,7 +24,7 @@ AllowNoIcons=yes
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputPath}
-OutputBaseFilename=DualSky-1.4.3-Prototype-Setup-x64
+OutputBaseFilename=DualSky-1.4.3.1-Prototype-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

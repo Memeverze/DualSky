@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DualSky · ADS-B Diversity Receiver</title><link rel="icon" href="/icons/dualsky.ico"><link rel="stylesheet" href="/style.css">
+<title>DualSky · ADS-B Diversity Receiver</title><link rel="icon" href="/icons/dualsky.ico"><link rel="preload" href="/fonts/Oxanium-Variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/fonts/ChakraPetch-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/fonts/IBMPlexMono-Medium.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div class="shell">
@@ -65,10 +68,10 @@
   </div>
   <div class="view hidden" id="cooperation">
     <div class="two-grid">
-      <section class="panel"><div class="panel-head"><h2>Aircraft handoffs</h2><span class="badge">SHADOW</span></div><div id="coopOwners"></div><p class="muted">Ownership never suppresses unique Beast frames or changes the MLAT clock.</p><div class="table-wrap"><table><thead><tr><th>Aircraft</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody id="coopHandoffs"></tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Aircraft handoffs</h2><span class="badge research">SHADOW</span></div><div id="coopOwners"></div><p class="muted">Ownership never suppresses unique Beast frames or changes the MLAT clock.</p><div class="table-wrap"><table><thead><tr><th>Aircraft</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody id="coopHandoffs"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge research">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
     </div>
-    <section class="panel below"><div class="panel-head"><h2>Decoder capabilities &amp; session tuning</h2><span class="badge">EXPERIMENTAL</span></div><div class="two-grid" id="coopDecoders"></div><p class="muted">Gain, phase and range commands target a healthy non-elected receiver only. Existing stock decoders continue normally. Hardware changes are session-only; configuration remains the restart baseline. The target is excluded from MLAT for the settling interval.</p><div id="coopTuneControls" class="toolbar"><select id="tuneReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><select id="tuneOp"><option value="gain">Gain (dB)</option><option value="phase">Phase enhancement (0/1)</option><option value="range">Range limit (nm)</option></select><input id="tuneValue" type="number" step="0.1" placeholder="Value"><button id="tuneApply" class="primary">Apply session trial</button></div><small class="muted" id="tuneHint"></small></section>
+    <section class="panel below"><div class="panel-head"><h2>Decoder capabilities &amp; session tuning</h2><span class="badge research">EXPERIMENTAL</span></div><div class="two-grid" id="coopDecoders"></div><p class="muted">Gain, phase and range commands target a healthy non-elected receiver only. Existing stock decoders continue normally. Hardware changes are session-only; configuration remains the restart baseline. The target is excluded from MLAT for the settling interval.</p><div id="coopTuneControls" class="toolbar"><select id="tuneReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><select id="tuneOp"><option value="gain">Gain (dB)</option><option value="phase">Phase enhancement (0/1)</option><option value="range">Range limit (nm)</option></select><input id="tuneValue" type="number" step="0.1" placeholder="Value"><button id="tuneApply" class="primary">Apply session trial</button></div><small class="muted" id="tuneHint"></small></section>
     <div class="two-grid below">
       <section class="panel"><h2>Gain study</h2><div id="gainStudy"></div><div class="table-wrap"><table><thead><tr><th>Gain RX1 / RX2</th><th>Windows</th><th>Mean diversity ratio</th><th>Frames/s per aircraft</th></tr></thead><tbody id="gainRows"></tbody></table></div><p class="muted">Observational windows grouped by traffic level. No automatic changes or causal performance claims.</p></section>
       <section class="panel"><h2>Cooperation settings</h2><div id="coopSettings"></div><div class="toolbar below"><button class="primary" id="saveCoop">Save settings</button></div><p class="muted">Candidate rate and experimental tuning capabilities take effect on each decoder's next restart. Restart the non-elected SDR first. Candidate storage is separate from accepted-frame capture.</p></section>
@@ -85,7 +88,7 @@
 <p class="muted">Aircraft-observations, not unique aircraft or transmissions. P95 columns are medians of each snapshot's direct range P95 (nm).</p>
 <div class="table-wrap"><table><thead><tr><th>Group</th><th>Snapshots</th><th>RX1 only</th><th>Shared</th><th>RX2 only</th><th>RX1 P95</th><th>RX2 P95</th></tr></thead><tbody id="rfHistoricGroups"></tbody></table></div>
 </div><p class="muted">Median values from healthy simultaneous observations only. Unobserved intervals are not filled in.</p><a href="/api/rf-lab" class="data-link" target="_blank" rel="noopener">Open RF report JSON</a></section>
-      <section class="panel"><div class="panel-head"><h2>Regression watch</h2><span class="badge">OBSERVATIONAL</span></div><div id="rfAlerts"></div><p class="muted">Compares the last 30 minutes against comparable traffic bands from 14 days. Requires at least three baseline dates; relative changes do not establish cause.</p></section>
+      <section class="panel"><div class="panel-head"><h2>Regression watch</h2><span class="badge research">OBSERVATIONAL</span></div><div id="rfAlerts"></div><p class="muted">Compares the last 30 minutes against comparable traffic bands from 14 days. Requires at least three baseline dates; relative changes do not establish cause.</p></section>
     </div>
     <div class="two-grid below">
       <section class="panel"><div class="panel-head"><h2>MLAT clock observation</h2></div><div id="rfClocks"></div><p class="muted">Per-clock diagnostic counters, not cross-device time-of-arrival precision.</p></section>
