@@ -99,6 +99,12 @@
     "candidate_cap_mib": 256,
     "owner_hold_s": 15,
     "owner_margin": 8,
-    "gain_trials": "off"
+    "gain_trials": "off",
+    "softbits": false
+  },
+  "feeder": {
+    "enabled": false,
+    "url": "http://10.0.0.43/tar1090",
+    "interval_seconds": 30
   }
 }

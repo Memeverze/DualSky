@@ -204,3 +204,7 @@ Launch `Run-Tests.cmd` or run `python -m unittest discover -s tests -v` from the
 - **Feeder won't connect:** use the Windows node LAN IP, not the VM's localhost or the decoder's internal ports. Check firewall and VM networking. On Windows, Test-NetConnection <Windows-node-IP> -Port 30005 from another Windows LAN client verifies TCP reachability, but not valid message decoding.
 - **MLAT warnings:** connect its input to TCP 30015 or 30025, rather than merged 30005.
 - **Performance:** increase poll_seconds / sample_seconds if the node is CPU constrained. The oversampler and DC filter are CPU-intensive; both decoders share USB and host resources. Use independent comparison to decide whether the second antenna adds useful coverage.
+
+### 1.4.3 development branch
+
+See [the development roadmap](ROADMAP-1.4.3.md) for the new RF laboratory, icon refresh, optional ADSB.im companion, read-only metrics and experimental rejected-bit telemetry. This branch is not a new Windows release. The installed 1.4.2 native decoder and installer remain the tested production baseline.

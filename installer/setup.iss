@@ -28,7 +28,8 @@ OutputBaseFilename=DualSky-1.4.2-Prototype-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\python\python.exe
+SetupIconFile={#StageDir}\web\icons\dualsky.ico
+UninstallDisplayIcon={app}\web\icons\dualsky.ico
 InfoBeforeFile={#StageDir}\INSTALL.txt
 SetupLogging=yes
 
@@ -54,9 +55,9 @@ Source: "{#StageDir}\decoder\*.dll"; DestDir: "{app}\decoder"; Flags: onlyifdoes
 Source: "{#StageDir}\decoder\README.md"; DestDir: "{app}\decoder"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"
+Name: "{group}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\web\icons\dualsky.ico"
 Name: "{group}\Uninstall DualSky"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\DualSky"; Filename: "{app}\Start-DualSky.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\web\icons\dualsky.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Start-DualSky.cmd"; Description: "Launch DualSky"; WorkingDir: "{app}"; Flags: postinstall shellexec skipifsilent; Check: CanLaunch

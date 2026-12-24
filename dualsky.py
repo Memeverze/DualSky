@@ -26,6 +26,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from beast import BeastParser, Diversity, Fanout
+from feeder import validate_feeder, poll as poll_feeder, compare as compare_feeder
+from rf_lab import grouped, report as rf_report, gain_plan, label_frame, operations
 from geometry import range_bearing, percentile, sectors, alt_bin
 from winjob import WindowsJob
 from usb_topology import snapshot as usb_topology_snapshot
@@ -39,7 +41,7 @@ from enrichment import registry_load, fetch as fetch_positions, correlate
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.2-prototype"
+VERSION = "1.4.3-dev"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -96,7 +98,7 @@ def validate(cfg):
         raise ValueError('Port conflict or invalid port. All internal, Beast and dashboard ports must be distinct.')
     if not 1 <= cfg['poll_seconds'] <= 30 or not 5 <= cfg['sample_seconds'] <= 600 or not 1 <= cfg['retention_days'] <= 365 or not 5 <= cfg['aircraft_ttl_seconds'] <= 120:
         raise ValueError('Invalid poll/sample/retention/aircraft TTL settings.')
-    return validate_cooperative(validate_settings(cfg))
+    return validate_feeder(validate_cooperative(validate_settings(cfg)))
 
 def decoder_command(cfg, index, data_dir=None, *, device_index=None, net_only=False):
     """Build arguments accepted by TPainter v1.15-dev on Windows.
@@ -194,6 +196,7 @@ class Receiver:
         self.error = None
         self.poll_error = None
         self.frames = self.bytes = self.connections = 0
+        self.formats=collections.Counter()
         self.rate = 0.
         self.signal_avg = None
         self.signal_sum = 0.
@@ -465,6 +468,7 @@ class Receiver:
                                 break
                             self.last_frame=time.time()
                             self.frames+=len(frames)
+                            self.formats.update(label_frame(f) for f in frames)
                             self.signal_sum+=sum(f.dbfs for f in frames)
                             self.signal_avg=round(self.signal_sum/self.frames,1)
                         for frame in frames:
@@ -571,7 +575,7 @@ class Receiver:
                 'state':state,'connected':self.connected,'pid':self.proc.pid if self.proc else None,
                 'uptime':round(now-self.process_start) if self.process_start else None,
                 'restarts':self.restart_count,'connections':self.connections,'frames':self.frames,
-                'bytes':self.bytes,'rate':round(self.rate,1),'selected':self.selected,
+                'formats':dict(self.formats),'bytes':self.bytes,'rate':round(self.rate,1),'selected':self.selected,
                 'avg_beast_dbfs':self.signal_avg,'last_frame_age':round(now-self.last_frame,1) if self.last_frame else None,
                 'http_age':round(now-self.last_http,1) if self.last_http else None,'error':self.error,'poll_error':self.poll_error,
                 'aircraft':len(aircraft),'session_unique':len(self.session_hex),'positions':len(values),
@@ -588,7 +592,7 @@ class Receiver:
 
 class App:
     def __init__(self,cfg,config_path,demo=False,data_dir=None):
-        self.cfg=validate_cooperative(validate_mlat(validate_settings(cfg)))
+        self.cfg=validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))
         self.config_path=config_path
         self.demo=demo
         self.lock=threading.RLock()
@@ -604,6 +608,8 @@ class App:
         self.candidate_journal=CandidateJournal(self.data_dir/'candidates',cfg['cooperative'])
         self.cooperation=Cooperation(self.candidate_journal if not demo else None)
         self.gain_study=GainStudy()
+        self.feeder_doc=None
+        self.rf_report=None
         self.tune_until=[0.,0.]
         self.last_live_tune=[None,None]
         self.power_policy=DualPowerPolicy()
@@ -776,6 +782,7 @@ class App:
             threading.Thread(target=self.analytics_loop,daemon=True,name='forecast').start()
             threading.Thread(target=self.enrichment_loop,daemon=True,name='enrichment').start()
             threading.Thread(target=self.feedback_loop,daemon=True,name='mlat-feedback').start()
+            threading.Thread(target=self.feeder_loop,daemon=True,name='adsbim-feeder').start()
         self.event('DualSky started' + (' in offline demo mode; no RF or Beast output' if self.demo else ''))
 
     def merge_loop(self):
@@ -865,14 +872,17 @@ class App:
                                'power':{'profile':self.receivers[1].profile,'profiles':[r.profile for r in self.receivers],'target_profiles':list(self.power_policy.profiles),'reason':self.power_transition_reason or self.power_policy.reason,
                                         'manual_override_seconds':max(0,round(self.power_override_until-time.monotonic()))},
                                'enrichment':{'positions':len(self.external_positions),'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
+        with self.lock:
+            snap['feeder']=compare_feeder(self.feeder_doc,self.cfg['feeder'],[a['hex'] for a in snap['aircraft']],now)
+            snap['rf_lab']={'groups':grouped(snap['aircraft']),'history':copy.deepcopy(self.rf_report),'gain_plan':gain_plan(snap),'operations':operations(snap)}
         return snap
 
     def compact(self,snap):
-        return {'ts':snap['ts'],'rx':[dict((k,r[k]) for k in ('rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age','rate','p50_nm','peak_nm','peak_hex','coverage','live_coverage','strong_signals','samples_processed','unknown_icao','restarts','connections','frames','selected')) for r in snap['receivers']],
+        return {'ts':snap['ts'],'rx':[dict((k,r[k]) for k in ('rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age','rate','p50_nm','peak_nm','peak_hex','coverage','live_coverage','strong_signals','samples_processed','unknown_icao','restarts','connections','frames','selected','formats')) for r in snap['receivers']],
                 'union':snap['comparison']['union'],'shared':snap['comparison']['shared'],'only':snap['comparison']['only'],
                 'output_rate':snap['merge']['rate'],'duplicates':snap['merge']['duplicates'],'frames':snap['merge']['frames'],
                 'timing':snap['timing'],'capture':snap['capture'],'power':snap['analytics']['power'],'mlat':snap['mlat'],
-                'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','decoders','gain_study')}}
+                'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','soft_recovered','decoders','gain_study')}}
 
     def monitor(self):
         prev=time.monotonic()
@@ -915,12 +925,25 @@ class App:
         while not self.stop.is_set():
             try:
                 pred=forecast(self.history.iter_recent(14*24))
+                rf=rf_report(self.history.iter_recent(14*24))
                 with self.lock:
-                    self.prediction=pred;self.forecast_time=time.time();self.forecast_error=None
+                    self.prediction=pred;self.forecast_time=time.time();self.forecast_error=None;self.rf_report=rf
             except (OSError,ValueError,KeyError,TypeError,sqlite3.Error) as exc:
                 with self.lock:
                     self.prediction=[];self.forecast_error=str(exc)
             self.stop.wait(300)
+
+    def feeder_loop(self):
+        last=None;next_poll=0
+        while not self.stop.is_set():
+            with self.lock: settings=dict(self.cfg['feeder'])
+            if settings!=last:next_poll=0;last=settings
+            if settings['enabled'] and time.monotonic()>=next_poll:
+                doc=poll_feeder(settings['url'])
+                with self.lock:
+                    if self.cfg['feeder']==settings:self.feeder_doc=doc
+                next_poll=time.monotonic()+settings['interval_seconds']
+            self.stop.wait(1)
 
     def enrichment_loop(self):
         registry_at=0
@@ -1129,9 +1152,10 @@ class App:
                 for k in ('mode','dedup_ms'):
                     if k in data['beast']: after['beast'][k]=data['beast'][k]
             for section,keys in [('capture',('max_gib','reserve_gib')),
-                                 ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
+                                 ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','softbits','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
                                  ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive')),
                                  ('enrichment',('url','registry','max_age_seconds')),
+                                 ('feeder',('enabled','url','interval_seconds')),
                                  ('mlat',('mode','window_seconds','hold_seconds','cooldown_seconds','min_pairs','margin_db','min_rate_ratio','min_win_fraction','failover_silence_seconds','strategy','score_margin','feedback_url','feedback_max_age_seconds'))]:
                 if section in data:
                     for k in keys:
@@ -1139,6 +1163,7 @@ class App:
             validate(after)
             atomic_json(self.config_path,after)
             self.cfg=after
+            if before['feeder']!=after['feeder']:self.feeder_doc=None
             if before['mlat']['feedback_url']!=after['mlat']['feedback_url']:
                 self.feedback_doc=None;self.feedback_error=None;self.feedback_updated=None
             if before['power']['mode']!=after['power']['mode'] and after['power']['mode']!='off':self.power_override_until=0
@@ -1250,6 +1275,14 @@ def make_handler(app):
                     self.respond((ROOT/'web/style.css').read_bytes(),'text/css; charset=utf-8')
                 elif path=='/app.js':
                     self.respond((ROOT/'web/app.js').read_bytes(),'application/javascript; charset=utf-8')
+                elif path in ('/favicon.ico','/icons/dualsky.ico'):
+                    self.respond((ROOT/'web/icons/dualsky.ico').read_bytes(),'image/x-icon')
+                elif path in ('/icons/radar-16.png',*('/icons/radar-'+str(n)+'.webp' for n in (24,32,64,128,256,512))):
+                    self.respond((ROOT/'web'/path[1:]).read_bytes(),'image/png' if path.endswith('.png') else 'image/webp')
+                elif path=='/api/rf-lab':
+                    self.respond(app.snapshot()['rf_lab'])
+                elif path=='/api/feeder':
+                    self.respond(app.snapshot()['feeder'])
                 elif path=='/api/state':
                     snap=app.snapshot()
                     snap['can_control']=self.local() and not app.demo
@@ -1297,6 +1330,21 @@ def make_handler(app):
                             content=f.read().decode('utf-8','replace')
                     else: content='No decoder log yet.'
                     self.respond({'log':content})
+                elif path=='/api/metrics':
+                    s=app.snapshot()
+                    def metric(name,value,labels=''):
+                        return name+labels+' '+str(value)+'\n' if number(value) else ''
+                    lines=['# DualSky local receiver metrics (not aggregator delivery)\n']
+                    for i,r in enumerate(s['receivers']):
+                        labels='{receiver="RX'+str(i+1)+'"}'
+                        for k in ('rate','frames','aircraft','signal','noise','p95_nm','max_live_nm','restarts','samples_dropped'):
+                            lines.append(metric('dualsky_receiver_'+k,r.get(k),labels))
+                        lines.append(metric('dualsky_receiver_online',int(r['state']=='online'),labels))
+                        lines.append(metric('dualsky_receiver_full_power',int(r['profile']=='full'),labels))
+                    lines.append(metric('dualsky_combined_frames',s['merge']['frames']))
+                    lines.append(metric('dualsky_mlat_source',0 if s['mlat']['selected'] is None else s['mlat']['selected']+1))
+                    lines.append(metric('dualsky_feeder_aircraft',s['feeder'].get('aircraft')))
+                    self.respond(''.join(lines),'text/plain; version=0.0.4; charset=utf-8')
                 elif path=='/api/health':
                     s=app.snapshot()
                     self.respond({'version':VERSION,'uptime':s['uptime'],'receivers':[r['state'] for r in s['receivers']],
