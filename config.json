@@ -5,8 +5,17 @@
     "longitude": null
   },
   "dashboard": {
-    "host": "127.0.0.1",
-    "port": 8099
+    "host": "0.0.0.0",
+    "port": 8099,
+    "tls_cert": "",
+    "tls_key": "",
+    "allowed_hosts": [],
+    "trusted_networks": [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "100.64.0.0/10"
+    ]
   },
   "beast": {
     "host": "0.0.0.0",
@@ -25,7 +34,7 @@
   "aircraft_ttl_seconds": 35,
   "receivers": [
     {
-      "name": "RTL-SDR V3c • Official",
+      "name": "RTL-SDR V3c \u2022 Official",
       "device_identity": null,
       "base_port": 31000,
       "gain": 49.6,
@@ -40,7 +49,7 @@
       "extra_args": []
     },
     {
-      "name": "RTL-SDR V4 • Clone",
+      "name": "RTL-SDR V4 \u2022 Clone",
       "device_identity": null,
       "base_port": 32000,
       "gain": 49.6,
@@ -76,7 +85,22 @@
   "enrichment": {
     "url": "",
     "registry": "aircraft_registry.csv",
-    "max_age_seconds": 30
+    "max_age_seconds": 30,
+    "providers": {
+      "adsbfi": {
+        "enabled": false,
+        "daily_limit": 5760
+      },
+      "adsblol": {
+        "enabled": false,
+        "daily_limit": 500
+      },
+      "airplanes": {
+        "enabled": false,
+        "daily_limit": 500
+      }
+    },
+    "shadow_assist": false
   },
   "mlat": {
     "port": 30035,
@@ -109,5 +133,13 @@
     "enabled": false,
     "url": "http://127.0.0.1/tar1090",
     "interval_seconds": 30
+  },
+  "spatial": {
+    "enabled": true,
+    "days": 14,
+    "max_mib": 256
+  },
+  "flight_recorder": {
+    "enabled": true
   }
 }

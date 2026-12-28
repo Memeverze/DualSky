@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import urlopen
 
@@ -20,7 +21,66 @@ ROOT=Path(__file__).resolve().parents[1]
 OUT=Path(os.environ.get('DUALSKY_UI_SCREENSHOTS','ui-screenshots')).resolve()
 OUT.mkdir(exist_ok=True,parents=True)
 URL='http://127.0.0.1:8100/'
-TABS=['overview','coverage','aircraft','history','capture','cooperation','rfLab','feeder','diagnostics','settings']
+TABS=['overview','coverage','spatial','aircraft','history','capture','cooperation','rfLab','feeder','recorder','diagnostics','settings']
+
+def auth_browser_smoke(browser):
+    # Real auth boundary + real browser/UI, but the receiver data is generated
+    # by an explicitly offline demo App. No live radio/output ports are opened.
+    sys.path.insert(0,str(ROOT))
+    import dualsky
+    from admin_auth import Auth
+    from appliance import DashboardHTTPServer
+    with tempfile.TemporaryDirectory() as d:
+        cfg=dualsky.validate(json.loads((ROOT/'config.json').read_text()))
+        app=dualsky.App(cfg,Path(d)/'config.json',demo=True,data_dir=d)
+        class AuthFixture:
+            demo=False
+            def __getattr__(self,name):return getattr(app,name)
+        auth=Auth(d)
+        with DashboardHTTPServer(('127.0.0.1',0),dualsky.make_handler(AuthFixture(),auth)) as srv:
+            worker=threading.Thread(target=srv.serve_forever,daemon=True);worker.start()
+            page=browser.new_page(viewport={'width':1440,'height':1000})
+            errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+            page.on('dialog',lambda dialog:dialog.accept())
+            try:
+                app.start()
+                base=f'http://127.0.0.1:{srv.server_port}/'
+                page.goto(base)
+                page.wait_for_function("() => document.querySelector('#authTitle').textContent === 'Create administrator'",timeout=10000)
+                page.screenshot(path=str(OUT/'admin-first-run.png'))
+                password='aB9!'
+                page.fill('#setupCode',auth.setup_code);page.fill('#authPassword',password);page.fill('#confirmPassword',password)
+                page.click('#authSubmit')
+                page.locator('#receiverCards .receiver').first.wait_for(timeout=15000)
+                assert page.locator('#signOut').is_visible()
+                page.locator('nav button[data-tab="settings"]').click()
+                page.locator('#securityPanel').wait_for(state='visible')
+                page.fill('#accountPassword',password);page.fill('#currentPassword',password)
+                page.click('#saveAccount')
+                page.wait_for_function("() => document.querySelector('#accountPassword').value === ''")
+                page.fill('#currentPassword',password)
+                page.check('#guestEnabled');page.click('#saveGuest')
+                page.wait_for_function("() => document.querySelector('#currentPassword').value === ''")
+                page.click('#signOut')
+                page.locator('#guestLogin').wait_for(state='visible')
+                page.click('#guestLogin');page.locator('#receiverCards .receiver').first.wait_for(timeout=15000)
+                assert not page.locator('nav button[data-tab="settings"]').is_visible()
+                assert not page.locator('nav button[data-tab="spatial"]').is_visible()
+                page.screenshot(path=str(OUT/'guest-dashboard.png'))
+                page.click('#signOut')
+                page.locator('#authForm').wait_for(state='visible')
+                page.select_option('#authRole','viewer');page.fill('#authPassword',password);page.click('#authSubmit')
+                page.locator('#receiverCards .receiver').first.wait_for(timeout=15000)
+                assert not page.locator('nav button[data-tab="settings"]').is_visible()
+                assert not page.locator('nav button[data-tab="diagnostics"]').is_visible()
+                assert page.locator('[data-action="restart"]').count()==0
+                assert not page.locator('nav button[data-tab="spatial"]').is_visible()
+                assert not page.locator('nav button[data-tab="aircraft"]').is_visible()
+                assert not page.locator('#feedPanel').is_visible()
+                page.screenshot(path=str(OUT/'viewer-dashboard.png'))
+                assert not errors,errors
+                print('PASS: first-run setup, administrator account changes, logout, viewer sign-in and restrictions in actual browser.')
+            finally:page.close();srv.shutdown();worker.join(3);app.shutdown()
 
 def main():
     with tempfile.TemporaryDirectory() as d:
@@ -67,7 +127,8 @@ def main():
                         assert not external,(name,external)
                         assert not errors,(name,errors)
                         page.close()
-                        print(name,'all ten views, local fonts, no page errors or horizontal overflow')
+                        print(name,'all dashboard views, local fonts, no page errors or horizontal overflow')
+                    auth_browser_smoke(browser)
                 finally:browser.close()
         finally:
             process.terminate()

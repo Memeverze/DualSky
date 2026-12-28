@@ -8,41 +8,81 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="shell">
+<section id="authGate" class="auth-gate" aria-labelledby="authTitle">
+  <div class="panel auth-panel">
+    <div class="brand"><img class="brand-icon" src="/icons/radar-64.webp" width="44" height="44" alt=""><div><strong>DualSky</strong><small>Secure receiver administration</small></div></div>
+    <h1 id="authTitle">Connecting…</h1>
+    <p id="authHint" class="muted">Checking the local receiver session.</p>
+    <form id="authForm" class="hidden">
+      <div class="field" id="authRoleField"><label for="authRole">Account</label><select id="authRole"><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></div>
+      <div class="field hidden" id="setupCodeField"><label for="setupCode">Local setup code</label><input id="setupCode" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required minlength="4" maxlength="256"></div>
+      <div class="field hidden" id="confirmPasswordField"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="4" maxlength="256"></div>
+      <button type="submit" id="authSubmit" class="primary">Sign in</button>
+    </form>
+    <button type="button" class="secondary hidden" id="guestLogin">Continue as read-only viewer</button>
+    <p id="authError" class="notice hidden" role="alert"></p>
+  </div>
+</section>
+<div class="shell hidden" id="dashboardShell">
 <aside class="sidebar">
   <div class="brand"><img class="brand-icon" src="/icons/radar-64.webp" alt="" width="44" height="44"><div><strong>DualSky</strong><small>ADS-B diversity receiver</small></div></div>
   <nav id="nav">
     <button class="active" data-tab="overview"><span>◈</span> Overview</button>
     <button data-tab="coverage"><span>◎</span> Range & coverage</button>
+    <button data-tab="spatial"><span>◉</span> Spatial intelligence</button>
     <button data-tab="aircraft"><span>✈</span> Aircraft comparison</button>
     <button data-tab="history"><span>≋</span> History</button>
     <button data-tab="capture"><span>◷</span> Capture & forecast</button>
     <button data-tab="cooperation"><span>⇄</span> Cooperative RF</button>
     <button data-tab="rfLab"><span>▥</span> RF laboratory</button>
     <button data-tab="feeder"><span>⇆</span> ADSB.im add-on</button>
+    <button data-tab="recorder"><span>▤</span> Flight recorder</button>
     <button data-tab="diagnostics"><span>⌁</span> Diagnostics</button>
     <button data-tab="settings"><span>⚙</span> Configuration</button>
   </nav>
   <div class="sidebar-bottom"><div class="mini-label">OUTPUT STREAMS</div><div id="sideOutputs"></div><div class="side-footer"><span class="dot" id="linkDot"></span><span id="linkStatus">Connecting…</span><span id="version"></span></div></div>
 </aside>
 <main>
-  <header><div><div class="eyebrow" id="siteName">RECEIVER STATION</div><h1 id="pageTitle">Overview</h1></div><div class="header-right"><span id="demoTag" class="pill warn hidden">OFFLINE DEMO</span><span class="pill" id="clock">--:--:--</span><span class="pill" id="uptime">Uptime —</span><span class="live" id="live"><span class="dot"></span>Connecting</span></div></header>
+  <header><div><div class="eyebrow" id="siteName">RECEIVER STATION</div><h1 id="pageTitle">Overview</h1></div><div class="header-right"><span id="demoTag" class="pill warn hidden">OFFLINE DEMO</span><span class="pill" id="clock">--:--:--</span><span class="pill" id="uptime">Uptime —</span><span class="live" id="live"><span class="dot"></span>Connecting</span><button id="signOut" class="secondary hidden" type="button">Sign out</button></div></header>
   <div id="alerts"></div>
   <div class="view" id="overview">
     <div class="summary-grid" id="summary"></div>
-    <div class="section-head"><h2>Receivers</h2><span class="muted">Independent decoder processes · shared antenna location</span></div>
+    <div class="section-head"><h2>Receivers</h2><span id="receiverSubtitle" class="muted">Independent decoder processes · shared antenna location</span></div>
     <div class="two-grid" id="receiverCards"></div>
     <div class="two-grid below">
       <section class="panel"><div class="panel-head"><div><h2>Message throughput</h2><small>Received frames per second</small></div><div class="legend"><i class="swatch a"></i>RX1 <i class="swatch b"></i>RX2 <i class="swatch c"></i>Merged</div></div><canvas id="liveChart" height="210"></canvas></section>
       <section class="panel"><div class="panel-head"><div><h2>Reception overlap</h2><small>Currently visible aircraft</small></div></div><div id="overlap"></div><div id="comparisonFacts"></div></section>
     </div>
-    <section class="panel below"><div class="panel-head"><div><h2>Beast output</h2><small>LAN feeder connections and message selection</small></div><span class="pill" id="mergeMode"></span></div><div id="feedRows"></div></section>
+    <section class="panel below" id="feedPanel"><div class="panel-head"><div><h2>Beast output</h2><small>LAN feeder connections and message selection</small></div><span class="pill" id="mergeMode"></span></div><div id="feedRows"></div></section>
   </div>
   <div class="view hidden" id="coverage">
     <div class="section-head"><div><h2>Directional coverage</h2><p class="muted">Observed range by bearing, measured in nautical miles. Coverage maxima are session-based.</p></div><button class="secondary" id="resetCoverage">Reset session coverage</button></div>
     <div class="panel toolbar"><label>Altitude <select id="altFilter"><option value="0">All altitudes</option><option value="1">Below 10,000 ft</option><option value="2">10,000–19,999 ft</option><option value="3">20,000–29,999 ft</option><option value="4">30,000+ ft</option></select></label><label>Mode <select id="coverageMode"><option value="coverage">Session maximum</option><option value="live_coverage">Current aircraft</option></select></label><div class="legend"><i class="swatch a"></i> RX1 &nbsp;<i class="swatch b"></i> RX2</div></div>
     <div class="two-grid below"><section class="panel"><div class="panel-head"><h2>Reception envelope</h2><span class="muted">16 compass sectors</span></div><canvas id="radar" height="360"></canvas></section><section class="panel"><div class="panel-head"><h2>Live aircraft positions</h2><span class="muted">Relative to station</span></div><canvas id="scatter" height="360"></canvas></section></div>
     <div class="two-grid below"><section class="panel"><h2>Range comparison</h2><div id="rangeFacts"></div></section><section class="panel"><h2>Coverage by bearing</h2><div id="sectorTable"></div></section></div>
+  </div>
+  <div class="view hidden" id="spatial">
+    <div class="section-head"><div><h2>Spatial reception intelligence</h2><p class="muted">30-second sampled aircraft observations · 16 compass sectors · 10 NM range cells</p></div><a id="openTarHeat" class="secondary hidden" target="_blank" rel="noopener noreferrer">Open tar1090 heatmap</a></div>
+    <div class="panel toolbar spatial-controls">
+      <label>Period <select id="spatialHours"><option value="1">1 hour</option><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="168">7 days</option><option value="336">14 days</option><option value="720">30 days</option></select></label>
+      <label>Altitude <select id="spatialAlt"><option value="-1">All</option><option value="0">Unknown</option><option value="1">Ground / below 10k ft</option><option value="2">10–20k ft</option><option value="3">20–30k ft</option><option value="4">30k+ ft</option></select></label>
+      <label>Position source <select id="spatialSource"><option value="all">All sources</option><option value="local">Local ADS-B anchor</option><option value="correlated">External correlated</option><option value="feeder">Feeder correlated</option><option value="network">Network API correlated</option><option value="mlat">MLAT correlated</option><option value="reference_live">Feeder reference only</option><option value="reference_history">Imported history only</option></select></label>
+      <label>Receiver profile <select id="spatialPhase"><option value="all">All profiles</option><option value="full">Both full / healthy</option><option value="other">Other live profiles</option></select></label>
+      <label>Range display <select id="spatialRange"><option value="100">100 NM</option><option value="200">200 NM</option><option value="300" selected>300 NM</option><option value="500">500 NM</option></select></label>
+      <label>RX layer <select id="spatialMetric"><option value="count">Observations</option><option value="exclusive">Exclusive</option><option value="direct">Own position</option><option value="rssi">Mean RSSI</option><option value="snr">Signal − window noise</option></select></label>
+      <button type="button" id="spatialRefresh" class="secondary">Refresh</button>
+    </div>
+    <div id="spatialSummary" class="summary-grid below"></div>
+    <div class="two-grid below">
+      <section class="panel"><div class="panel-head"><h2 class="a-text">RX1</h2><small id="spatialLabel1">Local observations</small></div><canvas id="spatialRx1" height="330" aria-label="RX1 spatial heatmap"></canvas><p class="muted" id="spatialHover1">Select a cell to inspect it.</p></section>
+      <section class="panel"><div class="panel-head"><h2 class="b-text">RX2</h2><small id="spatialLabel2">Local observations</small></div><canvas id="spatialRx2" height="330" aria-label="RX2 spatial heatmap"></canvas><p class="muted" id="spatialHover2">Select a cell to inspect it.</p></section>
+      <section class="panel"><div class="panel-head"><h2 class="c-text">Combined observations</h2><label>Layer <select id="spatialUnion"><option value="union">Union</option><option value="both">Overlap</option></select></label></div><canvas id="spatialCombined" height="330" aria-label="Combined spatial heatmap"></canvas><p class="muted" id="spatialHover3">Select a cell to inspect it.</p></section>
+      <section class="panel"><div class="panel-head"><h2>Feeder reference</h2><label>Source <select id="spatialRef"><option value="reference_live">Live snapshots</option><option value="reference_history">Imported history</option></select></label></div><canvas id="spatialReference" height="330" aria-label="Feeder reference heatmap"></canvas><p class="muted" id="spatialHover4">Select a cell to inspect it.</p></section>
+    </div>
+    <section class="panel below"><div class="panel-head"><div><h2>Cell comparison</h2><small>Highest observed union counts; sampled aircraft, not unique flights or frames</small></div></div><div class="table-wrap"><table><thead><tr><th>Sector</th><th>Range NM</th><th>RX1</th><th>RX2</th><th>Both</th><th>RX1 direct</th><th>RX2 direct</th><th>Feeder live</th><th>Imported</th></tr></thead><tbody id="spatialCells"></tbody></table></div>
+    <p class="muted">Counts share the freshest eligible position anchor. Direct means that receiver's own fresh position falls in the same cell. Feeder reference includes this station's data and is not independent RF ground truth. Signal−noise uses the decoder's rolling noise window, not per-message SNR. Hour-aligned windows include the oldest overlapping UTC hour.</p></section>
+    <section class="panel below"><h2>Spatial storage</h2><div id="spatialStatus"></div><div class="field-row"><label><input type="checkbox" id="spatialEnabled"> Record spatial observations</label><div class="field"><label for="spatialDays">Retention days</label><input type="number" id="spatialDays" min="1" max="30" step="1"></div><div class="field"><label for="spatialCap">Database cap MiB</label><input type="number" id="spatialCap" min="32" max="1024" step="1"></div></div><button type="button" class="primary" id="spatialSave">Save spatial settings</button><p class="muted">Local binned statistics only, no flight IDs or exact coordinates in the spatial database. Native tar1090 binary heatmap is not parsed; optional offline structured history importer is documented in SPATIAL-INTELLIGENCE.md.</p></section>
   </div>
   <div class="view hidden" id="aircraft">
     <section class="panel"><div class="panel-head"><div><h2>Aircraft table</h2><small>Latest aircraft decoded independently by either SDR</small></div><a class="secondary" href="/api/aircraft.csv">Export CSV</a></div>
@@ -62,14 +102,14 @@
     <section class="panel below"><div class="panel-head"><div><h2>14-day hourly forecast</h2><small>Local-hour historical distributions · only healthy full-power paired observations</small></div><span id="forecastStatus" class="muted"></span></div><div class="legend"><i class="swatch a"></i>RX1 median frames/s <i class="swatch b"></i>RX1 P90 frames/s</div><canvas id="forecastRate" height="250"></canvas><div class="table-wrap"><table><thead><tr><th>Hour</th><th>Days of evidence</th><th>Median frames/s</th><th>P90 frames/s</th><th>P90 RX1 aircraft</th><th>P90 RX2 exclusive</th><th>Median union</th><th>RX1 median P95 nm</th><th>RX2 median P95 nm</th></tr></thead><tbody id="forecastRows"></tbody></table></div></section>
     <div class="two-grid below">
       <section class="panel"><div class="panel-head"><h2>Predictive power management</h2><span id="powerStatus" class="badge"></span></div><div id="powerMetrics"></div><p class="muted">Opt-in dual-SDR control. Both can use reduced DSP, then the non-elected receiver can enter standby. Changes are staged; at least one healthy clock is protected. Aggressive mode can act on live quiet traffic without learning for several days, at the cost of reception and periodic MLAT resynchronization.</p><div id="powerForm"></div></section>
-      <section class="panel"><h2>Capture storage and position enrichment</h2><div id="enrichmentMetrics"></div><p class="muted">Optionally read aircraft positions from your feeder VM's readsb/tar1090 aircraft.json. Registry metadata comes from a local CSV. Run Download-Registry.cmd to fetch the optional tar1090-db registry. Correlated range is displayed separately and never re-fed.</p><div id="captureForm"></div><div class="toolbar below"><button id="saveAnalytics" class="primary">Save capture &amp; power settings</button></div></section>
+      <section class="panel"><h2>Capture storage and position enrichment</h2><div id="enrichmentMetrics"></div><p class="muted">Optionally read aircraft positions from your feeder VM's readsb/tar1090 aircraft.json. Registry metadata comes from a local CSV. Run Download-Registry.cmd to fetch the optional tar1090-db registry. Correlated range is displayed separately and never re-fed.</p><div id="captureForm"></div><h3>Network position lookup</h3><p class="muted">Opt in for local analytics only. Only recently heard ICAO addresses lacking a fresh local or feeder position are queried. No receiver coordinates, raw frames, or network data go into Beast or MLAT. Sources: <a href="https://adsb.fi/" target="_blank" rel="noopener noreferrer">adsb.fi</a>, <a href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">adsb.lol</a>, <a href="https://airplanes.live/" target="_blank" rel="noopener noreferrer">Airplanes.live</a>.</p><div id="networkProviderMetrics"></div><div id="networkProviderForm"></div><p class="muted">Requests are paced through a daily local budget. adsb.lol keyless is limited to 500/day; Airplanes.live feeder access depends on your public IP and eligibility. Optional keys are supplied by environment variables, never in WebUI settings. Review provider terms before enabling.</p><div class="toolbar below"><button id="saveAnalytics" class="primary">Save capture, network &amp; power settings</button></div></section>
     </div>
     <section class="panel below"><div class="panel-head"><div><h2>Adaptive MLAT source</h2><small>Single-clock output · TCP <span id="mlatPort"></span></small></div><span class="badge" id="mlatStatus"></span></div><div class="two-grid"><div id="mlatMetrics"></div><div id="mlatQuality"></div></div><p class="muted">Identical Mode-S payloads are compared within a host arrival window. Positive Δ means RX2 stronger. Signal amplitudes are not calibrated RF power. A receiver must demonstrate sustained advantage before switching; source or decoder clock changes disconnect existing MLAT clients. No timestamps are rewritten.</p><div class="panel-head below"><div><h2>Composite election prototype</h2><small>Signed points favor RX2 when positive</small></div><span id="compositeStatus" class="badge"></span></div><div class="two-grid"><div id="compositeScores"></div><div id="compositeComponents"></div></div><div class="panel-head below"><div><h3>MLAT network feedback</h3><small>Optional feeder VM · only attributed after a full stable clock interval</small></div><span id="feedbackStatus" class="badge"></span></div><div id="feedbackSummary"></div><div class="table-wrap"><table><thead><tr><th>Network</th><th>Peers</th><th>Outliers</th><th>Bad sync timeout</th><th>Positions/min</th><th>Age</th></tr></thead><tbody id="feedbackRows"></tbody></table></div><div id="mlatForm"></div><div class="toolbar below"><button class="primary" id="saveMlat">Save MLAT election settings</button></div><p class="muted">Keep TCP 30005 for combined ADS-B. Keep your current ADSB.im custom MLAT input on TCP 30035. The optional feedback bridge reads network statistics only; no feeder settings are changed. Individual RX1 and RX2 streams remain on 30015 and 30025.</p></section>
   </div>
   <div class="view hidden" id="cooperation">
     <div class="two-grid">
       <section class="panel"><div class="panel-head"><h2>Aircraft handoffs</h2><span class="badge research">SHADOW</span></div><div id="coopOwners"></div><p class="muted">Ownership never suppresses unique Beast frames or changes the MLAT clock.</p><div class="table-wrap"><table><thead><tr><th>Aircraft</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody id="coopHandoffs"></tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge research">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Candidate research</h2><span class="badge research">ISOLATED</span></div><div id="coopCandidates"></div><p class="muted">Sampled, rejected, and candidate hypothesis records are never forwarded to Beast or MLAT. Exact clean-peer payload matches corroborate a hypothesis within a host-arrival window; unmatched cases are inconclusive, not false positives.</p><div class="table-wrap"><table><thead><tr><th>UTC</th><th>CRC-consistent hypothesis</th></tr></thead><tbody id="coopHypotheses"></tbody></table></div></section>
     </div>
     <section class="panel below"><div class="panel-head"><h2>Decoder capabilities &amp; session tuning</h2><span class="badge research">EXPERIMENTAL</span></div><div class="two-grid" id="coopDecoders"></div><p class="muted">Gain, phase and range commands target a healthy non-elected receiver only. Existing stock decoders continue normally. Hardware changes are session-only; configuration remains the restart baseline. The target is excluded from MLAT for the settling interval.</p><div id="coopTuneControls" class="toolbar"><select id="tuneReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><select id="tuneOp"><option value="gain">Gain (dB)</option><option value="phase">Phase enhancement (0/1)</option><option value="range">Range limit (nm)</option></select><input id="tuneValue" type="number" step="0.1" placeholder="Value"><button id="tuneApply" class="primary">Apply session trial</button></div><small class="muted" id="tuneHint"></small></section>
     <div class="two-grid below">
@@ -105,15 +145,49 @@
     <section class="panel below"><div class="panel-head"><div><h2>Official ADSB.im installation</h2><small>Independent upstream releases · optional install kit for Debian Linux</small></div><span class="badge" id="addonTag">NOT CHECKED</span></div><div id="addonFacts"></div><p class="muted">Already running ADSB.im? Keep your installation and its identities. For a new VM, check the official release and download its exact tagged installer with transfer checksums and instructions. DualSky never runs remote root scripts or modifies existing installations.</p><div class="toolbar"><button class="primary" id="addonCheck">Check official release</button><button class="secondary" id="addonKit">Download Linux install kit</button><a id="addonReleaseLink" class="data-link" href="https://github.com/adsbim/adsb-feeder-image/releases" target="_blank" rel="noopener">Official release page</a></div><details class="below"><summary>Official VM / SBC images</summary><div id="addonAssets"></div></details></section>
     <section class="panel below"><div class="panel-head"><h2>Station data flow</h2></div><div class="flow-diagram"><div><strong>DUALSKY</strong><small>RX1 + RX2</small></div><div class="flow-ports"><span id="flowCombined"></span><span id="flowMLAT"></span></div><div><strong>ADSB.im</strong><small>Ultrafeeder / MLAT clients</small></div></div><div class="flow-return">← Read-only JSON telemetry / existing MLAT feedback bridge</div><p class="muted">Use the combined output for ADS-B and the elected single-clock stream for MLAT. The add-on does not modify either stream.</p></section>
   </div>
+  <div class="view hidden" id="recorder">
+    <div class="section-head"><div><h2>Flight recorder</h2><p class="muted">Bounded aggregate diagnostics around receiver, feed, clock and capture incidents.</p></div><button type="button" class="secondary" id="recorderTrigger">Record incident now</button></div>
+    <div class="summary-grid" id="recorderSummary"></div>
+    <div class="two-grid below">
+      <section class="panel"><div class="panel-head"><h2>Incident windows</h2><button class="secondary" id="recorderRefresh">Refresh</button></div><div id="recorderIncidents"></div><p class="muted">Two minutes before and after a trigger when available. Interrupted shutdowns are labelled partial. Download contains aggregate diagnostic samples, not private config or raw RF data.</p></section>
+      <section class="panel"><h2>Operational timeline</h2><div id="recorderTimeline"></div></section>
+    </div>
+    <section class="panel below"><h2>Recorder settings</h2><label><input type="checkbox" id="recorderEnabled"> Automatically preserve incident telemetry</label><div class="toolbar"><button class="primary" id="recorderSave">Save recorder settings</button></div><p class="muted">At most 32 incidents, 8 MiB and 14 days, separate from the existing rolling Beast capture. Use replay_lab.py for offline diversity replay of sealed captures. No replay data is transmitted.</p></section>
+  </div>
   <div class="view hidden" id="diagnostics">
-    <div class="two-grid" id="diagnosticCards"></div>
+    <section class="panel" id="dashboardRuntimePanel"><div class="panel-head"><h2>Dashboard listener</h2><span id="dashboardRuntimeBadge" class="badge"></span></div><div id="dashboardRuntime"></div></section><div class="two-grid below" id="diagnosticCards"></div>
     <section class="panel below"><div class="panel-head"><h2>System events</h2></div><div id="events"></div></section>
     <section class="panel below"><div class="panel-head"><h2>Decoder console log</h2><div class="toolbar"><select id="logReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><button class="secondary" id="refreshLog">Refresh</button></div></div><pre id="logContent">Loading…</pre></section>
   </div>
   <div class="view hidden" id="settings">
-    <section class="panel"><div class="panel-head"><div><h2>Station & receiver settings</h2><small>Settings are persisted in config.json. Receiver changes restart affected decoders.</small></div></div><div id="settingsForm"></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>Station & receiver settings</h2><small>Settings are persisted in the active configuration. Receiver changes restart affected decoders.</small></div></div><div id="settingsForm"></div></section>
+    <section class="panel below hidden" id="updatesPanel"><div class="panel-head"><div><h2>DualSky updates</h2><small>Official GitHub releases · verified download only</small></div><span class="badge" id="updateBadge"></span></div>
+      <div id="updateFacts"></div><div class="field-row"><div class="field"><label for="updateChannel">Release channel</label><select id="updateChannel"><option value="stable">Stable</option><option value="prototype">Prototype (includes alpha/beta)</option></select></div>
+      <div class="check-group"><label><input type="checkbox" id="updateEnabled"> Automatic checks</label><label><input type="checkbox" id="updateAutoDownload"> Automatically stage verified release package</label></div></div>
+      <div class="toolbar"><button class="primary" id="saveUpdateSettings">Save update settings</button><button class="secondary" id="checkUpdates">Check now</button><button class="secondary" id="stageUpdate">Stage update</button></div>
+      <pre id="updateNotes" class="below"></pre><p class="muted">Downloads are staged under the local data directory, not executed. Use the documented local offline transaction helper for a signed update and rollback. No remote or unattended execution.</p>
+    </section>
+    <section class="panel below hidden" id="securityPanel"><div class="panel-head"><div><h2>Administration</h2><small>Passwords and scoped monitoring access</small></div><span class="badge ok">AUTHENTICATED</span></div>
+      <div class="field-row"><div class="field"><label for="accountRole">Account</label><select id="accountRole"><option value="viewer">Viewer</option><option value="admin">Administrator</option></select></div>
+      <div class="field"><label for="accountPassword">New password</label><input id="accountPassword" type="password" minlength="4" maxlength="256" autocomplete="new-password"></div></div>
+      <div class="field"><label for="currentPassword">Current administrator password</label><input id="currentPassword" type="password" minlength="4" maxlength="256" autocomplete="current-password"></div>
+      <p class="muted">Minimum 4 characters; a longer, unique password is strongly recommended, especially for remote administration.</p>
+      <div class="toolbar"><button type="button" class="primary" id="saveAccount">Set password</button><button type="button" class="secondary" id="disableViewer">Disable password viewer</button></div>
+      <div class="toolbar below"><button class="secondary" id="rotateMetrics">Generate monitoring token</button><small>Revokes existing Prometheus token. Copy the new token once.</small></div>
+      <div class="section-head below"><div><h3>Passwordless read-only viewer</h3><p class="muted">Optional on trusted clients only. Exposes coarse aggregate reception and history, not aircraft identities, maps, location, output details or controls.</p></div></div>
+      <div class="check-group"><label><input type="checkbox" id="guestEnabled"> Allow passwordless viewing</label></div>
+      <button type="button" class="secondary" id="saveGuest">Apply viewer access</button>
+      <div class="field below"><label for="trustedNetworks">Trusted IPv4 CIDRs (one per line)</label><textarea id="trustedNetworks" rows="4" spellcheck="false"></textarea></div>
+      <p class="muted">Loopback is always trusted. Empty list restricts remote clients. Remote clients still require direct HTTPS; use only private LAN/VPN ranges. Applying a narrower list may disconnect this browser.</p>
+      <button type="button" class="secondary" id="saveNetworks">Apply trusted networks</button>
+      <div class="section-head below"><h3>Active sessions</h3><button type="button" class="secondary" id="refreshSessions">Refresh sessions</button></div>
+      <div id="sessionRows"></div><button type="button" class="secondary" id="revokeOthers">Revoke other sessions</button>
+      <p class="muted">Viewer access, trusted networks and session revocation require the current administrator password above.</p>
+      <div class="field hidden" id="metricsTokenField"><label for="metricsToken">Prometheus bearer token (shown once)</label><input id="metricsToken" readonly autocomplete="off"></div>
+      <p class="muted">Remote administration requires direct HTTPS and a trusted network. Follow PHASE-1.md to configure the certificate and scoped Windows Firewall rule. Login never authorizes the raw Beast ports.</p>
+    </section>
     <section class="panel below"><h2>Beast integration</h2><div id="integration"></div><p class="muted">Combined mode is for aircraft data. The two hardware sample clocks are not synchronized; configure MLAT on a single individual Beast port instead. All receiver-side ports are bound to loopback.</p></section>
   </div>
   <footer>DualSky · standalone from ReceptionLab <span>TPainter dump1090 · 2015-07-31 build</span></footer>
-</main></div><div id="toast" class="toast hidden"></div><script src="/app.js"></script>
+</main></div><div id="toast" class="toast hidden"></div><script src="/auth.js"></script><script src="/app.js"></script>
 </body></html>

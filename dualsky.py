@@ -12,7 +12,9 @@ import os
 from pathlib import Path
 import queue
 import random
-import secrets
+import getpass
+import ssl
+import hmac
 import signal
 import socket
 import sqlite3
@@ -25,6 +27,9 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from admin_auth import Auth, RateLimited, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, validate_dashboard, listener, valid_host, trusted_client
+from appliance import DashboardSupervisor, instance_guard, snapshot_config, restore_config, runtime_paths
+from release_update import UpdateManager
 from beast import BeastParser, Diversity, Fanout
 from feeder import validate_feeder, poll as poll_feeder, compare as compare_feeder
 from adsbim_addon import latest as latest_adsbim, make_kit as adsbim_kit
@@ -42,10 +47,14 @@ from mlat_router import validate_mlat, ModeSQuality, Selector, MlatRouter
 from mlat_composite import CompositeQuality
 from mlat_feedback_bridge import fetch_feedback
 from enrichment import registry_load, fetch as fetch_positions, correlate
+from network_enrichment import NetworkPositions, eligible, PROVIDERS
+from viewer_privacy import public_state, public_history
+from spatial import SpatialStore,validate_spatial,site_key,STEP as SPATIAL_STEP
+from flight_recorder import FlightRecorder,validate_recorder
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.3.1-prototype"
+VERSION = "1.4.4-alpha.5"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -68,6 +77,7 @@ def validate(cfg):
     if (lat is None) != (lon is None) or (lat is not None and (not number(lat) or not number(lon) or not -90 <= lat <= 90 or not -180 <= lon <= 180)):
         raise ValueError('Enter both valid latitude and longitude, or leave both empty.')
     validate_mlat(cfg)
+    validate_dashboard(cfg)
     b = cfg['beast']
     if b['mode'] not in MODELS or not number(b['dedup_ms']) or not 0 <= b['dedup_ms'] <= 500:
         raise ValueError('Beast mode / primary / dedup window invalid (0–500 ms).')
@@ -102,7 +112,7 @@ def validate(cfg):
         raise ValueError('Port conflict or invalid port. All internal, Beast and dashboard ports must be distinct.')
     if not 1 <= cfg['poll_seconds'] <= 30 or not 5 <= cfg['sample_seconds'] <= 600 or not 1 <= cfg['retention_days'] <= 365 or not 5 <= cfg['aircraft_ttl_seconds'] <= 120:
         raise ValueError('Invalid poll/sample/retention/aircraft TTL settings.')
-    return validate_feeder(validate_cooperative(validate_settings(cfg)))
+    return validate_recorder(validate_spatial(validate_feeder(validate_cooperative(validate_settings(cfg)))))
 
 def decoder_command(cfg, index, data_dir=None, *, device_index=None, net_only=False):
     """Build arguments accepted by TPainter v1.15-dev on Windows.
@@ -596,16 +606,19 @@ class Receiver:
 
 class App:
     def __init__(self,cfg,config_path,demo=False,data_dir=None):
-        self.cfg=validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))
+        self.cfg=validate_recorder(validate_spatial(validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))))
         self.config_path=config_path
         self.demo=demo
         self.lock=threading.RLock()
         self.stop=threading.Event()
         self.start_time=time.time()
+        self.supervised=False
         chosen=data_dir or (os.environ.get('DUALSKY_DATA_DIR') if not demo else None)
         self.data_dir=Path(chosen).expanduser().resolve() if chosen else ROOT/('demo-data' if demo else 'data')
         self.data_dir.mkdir(parents=True,exist_ok=True)
         self.history=History(self.data_dir/'history.sqlite3')
+        self.spatial=SpatialStore(self.data_dir,self.cfg['spatial'])
+        self.flight_recorder=FlightRecorder(self.data_dir,self.cfg['flight_recorder']['enabled'])
         self.events=collections.deque(maxlen=160)
         self.capture=Capture(self.data_dir/'capture',cfg['capture'],enabled=not demo)
         self.timing=Timing()
@@ -640,6 +653,9 @@ class App:
         self.forecast_error=None
         self.forecast_time=None
         self.external_positions={}
+        self.network_positions=NetworkPositions(self.data_dir)
+        self.network_report={}
+        self.feeder_position_count=0
         self.registry={}
         self.enrichment_error=None
         self.enrichment_time=None
@@ -648,7 +664,6 @@ class App:
         if not demo:
             try: self.job=WindowsJob()
             except OSError as exc: self.event(f'Windows child cleanup unavailable: {exc}; use Ctrl+C')
-        self.secret=secrets.token_urlsafe(32)
         self.inbox=queue.Queue(100000)
         self.overload=0
         self.merged=0
@@ -787,6 +802,7 @@ class App:
             except Exception:
                 self.shutdown()
                 raise
+        self.spatial.start();self.flight_recorder.start()
         for r in self.receivers: r.start()
         threading.Thread(target=self.merge_loop,daemon=True).start()
         threading.Thread(target=self.monitor,daemon=True).start()
@@ -867,7 +883,7 @@ class App:
                   'merge':{'mode':self.cfg['beast']['mode'],'dedup_ms':self.cfg['beast']['dedup_ms'],
                            'frames':self.merged,'rate':self.output_rate,'duplicates':self.duplicates,'overload':self.overload,
                            'by_receiver':self.output_by_receiver[:],'queue':self.inbox.qsize()},
-                  'events':list(self.events),'config':copy.deepcopy(self.cfg),
+                  'events':list(self.events),'config':copy.deepcopy(self.cfg),'dashboard_runtime':copy.deepcopy(getattr(self,'dashboard_runtime',{})),
                   'discovery':{'devices':copy.deepcopy(self.devices),'time':self.scan_time,'error':self.scan_error,'cached':self.radios_active() or self.scan_cached,'rescan_pending':self.rescan_pending}}
         with self.lock:
             links=[r.decoder_link for r in self.receivers]
@@ -886,15 +902,26 @@ class App:
                 'networks':copy.deepcopy(self.feedback_doc['networks']) if self.feedback_doc else [],
                 'eligible_hosts':self.feedback_doc['eligible_hosts'] if self.feedback_doc else 0,
                 'stats_window_seconds':self.feedback_doc['stats_window_seconds'] if self.feedback_doc else None}
+            network_report=copy.deepcopy(self.network_report)
+            for provider in network_report.values():
+                label=provider['label']+' '
+                ranges=[[row['correlated_ranges_nm'][i] for row in snap['aircraft']
+                         if (row['correlated_sources'][i] or '').startswith(label)
+                         and row['correlated_ranges_nm'][i] is not None] for i in range(2)]
+                provider['correlated_counts']=[len(v) for v in ranges]
+                provider['correlated_p95_nm']=[percentile(v,.95) for v in ranges]
+                provider['correlated_max_nm']=[max(v,default=None) for v in ranges]
             snap['analytics']={'forecast':copy.deepcopy(self.prediction),'updated':self.forecast_time,'error':self.forecast_error,
                                'power':{'profile':self.receivers[1].profile,'profiles':[r.profile for r in self.receivers],'target_profiles':list(self.power_policy.profiles),'reason':self.power_transition_reason or self.power_policy.reason,
                                         'manual_override_seconds':max(0,round(self.power_override_until-time.monotonic()))},
-                               'enrichment':{'positions':len(self.external_positions),'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
+                               'enrichment':{'positions':self.feeder_position_count,'network':network_report,'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
         with self.lock:
             snap['feeder']=compare_feeder(self.feeder_doc,self.cfg['feeder'],[a['hex'] for a in snap['aircraft']],now)
             snap['rf_lab']={'groups':grouped(snap['aircraft']),'history':copy.deepcopy(self.rf_report),'gain_plan':gain_plan(snap),'operations':operations(snap),
                             'trial':self.gain_trial.view(mono),'conditional':self.conditional.info(mono) if self.conditional.signature is not None and self.conditional.signature==self.conditional_signature() else {'window_seconds':300,'observed_bins':0,'rows':[],'note':'Need simultaneous full-power reception with deduplication enabled'}}
             snap['feeder']['upstream']=copy.deepcopy(self.addon_release) if self.cfg['feeder']['enabled'] else None
+        snap['spatial']=self.spatial.info()
+        snap['flight_recorder']=self.flight_recorder.info()
         return snap
 
     def compact(self,snap):
@@ -902,15 +929,19 @@ class App:
                 'union':snap['comparison']['union'],'shared':snap['comparison']['shared'],'only':snap['comparison']['only'],
                 'output_rate':snap['merge']['rate'],'duplicates':snap['merge']['duplicates'],'frames':snap['merge']['frames'],
                 'timing':snap['timing'],'capture':snap['capture'],'power':snap['analytics']['power'],'mlat':snap['mlat'],
+                'network_enrichment':{name:{k:r.get(k) for k in ('requests_today','daily_limit','fresh_positions','matches_session','correlated_counts','correlated_p95_nm','correlated_max_nm')}
+                                      for name,r in snap['analytics'].get('enrichment',{}).get('network',{}).items()},
                 'rf_lab':{'trial':snap['rf_lab']['trial'],'tuning_exclusion_s':snap['cooperative']['tuning_exclusion_s'],'conditional':snap['rf_lab']['conditional'],'groups':snap['rf_lab']['groups']},
                 'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','soft_recovered','decoders','gain_study')}}
 
     def monitor(self):
         prev=time.monotonic()
         next_save=0
+        next_spatial=0
         last_counts=[0,0]
         last_out=0
         last_states=[None,None]
+        next_heartbeat=0
         while not self.stop.wait(1):
             now=time.monotonic()
             dt=max(.001,now-prev)
@@ -922,6 +953,17 @@ class App:
                 last_out=self.merged
             prev=now
             snap=self.snapshot()
+            self.flight_recorder.observe(snap,now)
+            if now>=next_spatial:
+                next_spatial=now+SPATIAL_STEP
+                with self.lock:
+                    if self.cfg['spatial']['enabled']:
+                        wall=time.time()
+                        rec=[r.snapshot(wall) for r in self.receivers]
+                        # Receiver aircraft dictionaries and external position maps
+                        # are replaced, not mutated, by the telemetry workers.
+                        self.spatial.offer(dict(self.cfg['site']),[copy.deepcopy(r.get('device_identity')) for r in self.cfg['receivers']],
+                                           rec,self.external_positions,wall,self.cfg['enrichment']['max_age_seconds'])
             with self.lock:self.conditional.reset(self.conditional_signature() if all(self.receiver_healthy(r) and r['profile']=='full' for r in snap['receivers']) else None)
             self.gain_study.update(snap,now)
             if not self.demo and now>=self.next_hints:
@@ -947,6 +989,10 @@ class App:
                     self.capture.event({'type':'telemetry','ts':snap['ts'],'sample':sample,
                                         'receivers':detail,'comparison':snap['comparison'],'config':snap['config']})
                 next_save=now+self.cfg['sample_seconds']
+            if self.supervised and now>=next_heartbeat:
+                next_heartbeat=now+5
+                try:print('DUALSKY_MONITOR_HEARTBEAT',flush=True)
+                except OSError:pass
 
     def analytics_loop(self):
         while not self.stop.is_set():
@@ -1057,7 +1103,10 @@ class App:
         registry_version=None
         registry_error=None
         while not self.stop.is_set():
-            with self.lock:settings=copy.deepcopy(self.cfg['enrichment'])
+            with self.lock:
+                settings=copy.deepcopy(self.cfg['enrichment'])
+                site=copy.deepcopy(self.cfg['site'])
+                poll_seconds=self.cfg['poll_seconds']
             errors=[]
             now=time.time()
             if now>=registry_at:
@@ -1080,7 +1129,18 @@ class App:
             except (OSError,ValueError,http.client.HTTPException) as exc:
                 positions={};errors.append(str(exc))
             with self.lock:
-                self.external_positions=positions
+                rec=[r.snapshot(time.time()) for r in self.receivers]
+                ids=eligible(rec,positions,time.time(),settings['max_age_seconds'],poll_seconds,site)
+            count=len(positions)
+            network,report=self.network_positions.poll(ids,settings['providers'],settings['max_age_seconds'])
+            with self.lock:
+                # A setting changed during a request: do not publish old results.
+                if self.cfg['enrichment']!=settings or self.cfg['site']!=site:
+                    continue
+                self.external_positions={**network,**positions}
+                self.feeder_position_count=count
+                self.network_report=report
+                self.cooperation.set_network_hints(network if settings['shadow_assist'] else {},settings['max_age_seconds'])
                 self.enrichment_error='; '.join(errors) or None
                 self.enrichment_time=time.time()
             self.stop.wait(15)
@@ -1254,24 +1314,30 @@ class App:
             if 'beast' in data:
                 for k in ('mode','dedup_ms'):
                     if k in data['beast']: after['beast'][k]=data['beast'][k]
-            for section,keys in [('capture',('max_gib','reserve_gib')),
+            for section,keys in [('dashboard',('trusted_networks',)),('spatial',('enabled','days','max_mib')),('flight_recorder',('enabled',)),('capture',('max_gib','reserve_gib')),
                                  ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','softbits','peer_hints','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
                                  ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive','prewake_minutes','protect_elected')),
-                                 ('enrichment',('url','registry','max_age_seconds')),
+                                 ('enrichment',('url','registry','max_age_seconds','providers','shadow_assist')),
                                  ('feeder',('enabled','url','interval_seconds')),
                                  ('mlat',('mode','window_seconds','hold_seconds','cooldown_seconds','min_pairs','margin_db','min_rate_ratio','min_win_fraction','failover_silence_seconds','strategy','score_margin','feedback_url','feedback_max_age_seconds'))]:
                 if section in data:
                     for k in keys:
                         if k in data[section]:after[section][k]=data[section][k]
             validate(after)
+            snapshot_config(self.data_dir,before)
             atomic_json(self.config_path,after)
             self.cfg=after
+            if before['enrichment']!=after['enrichment'] or before['site']!=after['site']:
+                self.external_positions={};self.network_report={};self.feeder_position_count=0
+                self.cooperation.set_network_hints({},after['enrichment']['max_age_seconds'])
             if before['feeder']!=after['feeder']:
                 self.feeder_doc=None
                 if not after['feeder']['enabled']:self.addon_release=None
             if before['mlat']['feedback_url']!=after['mlat']['feedback_url']:
                 self.feedback_doc=None;self.feedback_error=None;self.feedback_updated=None
             if before['power']['mode']!=after['power']['mode'] and after['power']['mode']!='off':self.power_override_until=0
+            self.spatial.settings=dict(after['spatial'])
+            self.flight_recorder.configure(after['flight_recorder']['enabled'])
             self.capture.settings=after['capture']
             self.candidate_journal.settings=after['cooperative']
             changed_site=before['site']!=after['site']
@@ -1303,6 +1369,7 @@ class App:
         if self.job: self.job.close()
         self.capture.close()
         self.candidate_journal.close()
+        self.spatial.close();self.flight_recorder.close()
 
     def simulate(self):
         from geometry import range_bearing
@@ -1348,7 +1415,7 @@ class App:
                         if r.desired:
                             self.merged+=rates[i]; r.selected+=rates[i]; self.output_by_receiver[i]+=rates[i]
 
-def make_handler(app):
+def make_handler(app,auth=None):
     class Handler(BaseHTTPRequestHandler):
         server_version='DualSky/'+VERSION
         def log_message(self, format, *args):
@@ -1363,23 +1430,68 @@ def make_handler(app):
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Referrer-Policy','no-referrer')
             self.send_header('X-Frame-Options','DENY')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.send_header('Connection','close')
             if headers:
                 for k,v in headers.items(): self.send_header(k,v)
             self.end_headers()
             try: self.wfile.write(body)
             except (BrokenPipeError,ConnectionResetError): pass
         def local(self):
-            return self.client_address[0] in ('127.0.0.1','::1')
+            return self.client_address[0].startswith('127.') and self.connection.getsockname()[0].startswith('127.')
+        def secure(self):
+            return isinstance(self.connection,ssl.SSLSocket)
+        def context_ok(self):
+            # Only direct clients. Do not trust forwarded proxy headers.
+            if any(k in self.headers for k in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto','X-Real-IP')):
+                return False
+            hosts=getattr(app,'cfg',{}).get('dashboard',{}).get('allowed_hosts',[])
+            if not self.secure():hosts=[]
+            local_ip,port=self.connection.getsockname()[:2]
+            return (len(self.headers.get_all('Host',[]))==1 and trusted_client(self.client_address[0],getattr(app,'cfg',{}).get('dashboard',{}).get('trusted_networks'))
+                    and valid_host(self.headers.get('Host'),local_ip,port,self.secure(),hosts))
+        def origin_ok(self):
+            scheme='https' if self.secure() else 'http'
+            return (len(self.headers.get_all('Origin',[]))==1
+                    and self.headers.get('Origin')==scheme+'://'+self.headers.get('Host',''))
+        def access(self):
+            if getattr(app,'demo',False) and self.local():return {'role':'demo'}
+            return auth.session(self.headers.get('Cookie'),self.secure()) if auth and (self.local() or self.secure()) else None
+        def read_json(self):
+            n=int(self.headers.get('Content-Length',0))
+            if (len(self.headers.get_all('Content-Length',[]))!=1 or 'Transfer-Encoding' in self.headers or
+                not 0<n<=16000 or self.headers.get_content_type()!='application/json'):
+                raise ValueError('Expected small JSON request.')
+            body=json.loads(self.rfile.read(n))
+            if not isinstance(body,dict):raise ValueError('Expected a JSON object.')
+            return body
+        def viewer_state(self,snap):
+            return public_state(snap,VERSION,app.cfg['retention_days'])
         def do_GET(self):
             url=urllib.parse.urlsplit(self.path)
             path=url.path
+            if not self.context_ok():
+                self.respond({'error':'Untrusted request host or client.'},code=403);return
             try:
+                if path=='/api/auth/status':
+                    session=self.access()
+                    self.respond({'role':session['role'] if session else None,'setup':bool(auth and not auth.ready and not auth.error and self.local()),'error':auth.error if auth and self.local() else None,'transport_ok':self.local() or self.secure(),'csrf':session.get('csrf') if session else None,'guest_enabled':bool(auth and auth.ready and auth.guest_enabled),'guest':bool(session and session.get('guest'))})
+                    return
+                session=self.access()
+                if path in ('/metrics','/api/metrics'):
+                    if not (session and session['role'] in ('admin','demo') or auth and (self.local() or self.secure()) and auth.metric_allowed(self.headers.get('Authorization'))):
+                        self.respond({'error':'Monitoring credential required.'},code=401);return
+                elif path.startswith('/api/'):
+                    if not session:
+                        self.respond({'error':'Login required.'},code=401);return
+                    if session['role']=='viewer' and path not in ('/api/state','/api/history'):
+                        self.respond({'error':'Administrator required.'},code=403);return
                 if path=='/':
                     self.respond((ROOT/'web/index.html').read_bytes(),'text/html; charset=utf-8')
                 elif path=='/style.css':
                     self.respond((ROOT/'web/style.css').read_bytes(),'text/css; charset=utf-8')
-                elif path=='/app.js':
-                    self.respond((ROOT/'web/app.js').read_bytes(),'application/javascript; charset=utf-8')
+                elif path in ('/app.js','/auth.js'):
+                    self.respond((ROOT/'web'/path[1:]).read_bytes(),'application/javascript; charset=utf-8')
                 elif path in ('/favicon.ico','/icons/dualsky.ico'):
                     self.respond((ROOT/'web/icons/dualsky.ico').read_bytes(),'image/x-icon')
                 elif path in ('/icons/radar-16.png',*('/icons/radar-'+str(n)+'.webp' for n in (24,32,64,128,256,512))):
@@ -1390,14 +1502,34 @@ def make_handler(app):
                     '/fonts/IBMPlexMono-Regular.ttf','/fonts/IBMPlexMono-Medium.ttf',
                     '/fonts/oxanium-OFL.txt','/fonts/chakrapetch-OFL.txt','/fonts/ibmplexmono-OFL.txt'):
                     self.respond((ROOT/'web'/path[1:]).read_bytes(),'font/ttf' if path.endswith('.ttf') else 'text/plain; charset=utf-8')
+                elif path=='/api/auth/sessions':
+                    if not auth or session['role']!='admin':self.respond({'error':'Administrator required.'},code=403);return
+                    self.respond({'sessions':auth.session_list(self.headers.get('Cookie')),'guest_enabled':auth.guest_enabled,
+                                  'trusted_networks':app.cfg['dashboard'].get('trusted_networks',[])})
+                elif path=='/api/spatial':
+                    q=urllib.parse.parse_qs(url.query)
+                    with app.lock:
+                        epoch=site_key(app.cfg['site'],[r.get('device_identity') for r in app.cfg['receivers']])
+                    self.respond(app.spatial.report(epoch,int(q.get('hours',['24'])[0]),int(q.get('alt',['-1'])[0]),
+                                                   q.get('source',['all'])[0],q.get('phase',['all'])[0]))
+                elif path=='/api/flight-recorder':
+                    self.respond(app.flight_recorder.report())
+                elif path=='/api/flight-recorder/incident':
+                    identifier=urllib.parse.parse_qs(url.query).get('id',[''])[0]
+                    doc=app.flight_recorder.read(identifier)
+                    self.respond(doc,headers={'Content-Disposition':f'attachment; filename="dualsky-incident-{identifier}.json"'})
                 elif path=='/api/rf-lab':
                     self.respond(app.snapshot()['rf_lab'])
                 elif path=='/api/feeder':
                     self.respond(app.snapshot()['feeder'])
                 elif path=='/api/state':
                     snap=app.snapshot()
-                    snap['can_control']=self.local() and not app.demo
-                    if self.local(): snap['control_token']=app.secret
+                    if session['role']=='viewer':snap=self.viewer_state(snap)
+                    snap['can_control']=session['role']=='admin' and not app.demo
+                    snap['role']=session['role']
+                    if snap['can_control']:
+                        snap['control_token']=session['csrf']
+                        if getattr(app,'updates',None):snap['updates']=app.updates.info()
                     self.respond(snap)
                 elif path in ('/api/history','/api/history.csv'):
                     hours=float(urllib.parse.parse_qs(url.query).get('hours',['24'])[0])
@@ -1408,7 +1540,8 @@ def make_handler(app):
                         f=io.StringIO()
                         wr=csv.writer(f)
                         keys=['rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age']
-                        wr.writerow(['timestamp_utc','union_aircraft','shared_aircraft','rx1_only','rx2_only','merged_rate','duplicates_total','merged_frames_total']+[f'rx{i+1}_{k}' for i in range(2) for k in keys]+['rx1_first_total','rx2_first_total','timing_median_ms','timing_p95_ms','capture_dropped_total','capture_evictions_total','mlat_source','mlat_source_changes_total','mlat_clock_resets_total','mlat_heartbeats_total','mlat_rx1_quarantined_total','mlat_rx2_quarantined_total','mlat_rx1_confirmed_resets_total','mlat_rx2_confirmed_resets_total','mlat_matched_snr_delta_db','mlat_composite_rx1_score','mlat_composite_rx2_score','mlat_feedback_reports','mlat_feedback_eligible_hosts','mlat_network_comparable'])
+                        network_fields=('requests_today','fresh_positions','matches_session','rx1_correlated_count','rx2_correlated_count','rx1_correlated_p95_nm','rx2_correlated_p95_nm','rx1_correlated_max_nm','rx2_correlated_max_nm')
+                        wr.writerow(['timestamp_utc','union_aircraft','shared_aircraft','rx1_only','rx2_only','merged_rate','duplicates_total','merged_frames_total']+[f'rx{i+1}_{k}' for i in range(2) for k in keys]+['rx1_first_total','rx2_first_total','timing_median_ms','timing_p95_ms','capture_dropped_total','capture_evictions_total','mlat_source','mlat_source_changes_total','mlat_clock_resets_total','mlat_heartbeats_total','mlat_rx1_quarantined_total','mlat_rx2_quarantined_total','mlat_rx1_confirmed_resets_total','mlat_rx2_confirmed_resets_total','mlat_matched_snr_delta_db','mlat_composite_rx1_score','mlat_composite_rx2_score','mlat_feedback_reports','mlat_feedback_eligible_hosts','mlat_network_comparable']+[f'{name}_{field}' for name in PROVIDERS for field in network_fields])
                         for row in rows:
                             m=row.get('mlat',{});clocks=m.get('clock_health') or [{},{}]
                             clocks=(list(clocks)+[{},{}])[:2]
@@ -1419,9 +1552,17 @@ def make_handler(app):
                                    m.get('quality',{}).get('median_snr_delta_db'),*scores,
                                    len(m.get('feedback',{}).get('networks') or []) if 'feedback' in m else None,
                                    m.get('feedback',{}).get('eligible_hosts'),m.get('composite',{}).get('network',{}).get('ready')]
+                            for name in PROVIDERS:
+                                r=row.get('network_enrichment',{}).get(name,{})
+                                extra.extend([r.get('requests_today'),r.get('fresh_positions'),r.get('matches_session')])
+                                for key in ('correlated_counts','correlated_p95_nm','correlated_max_nm'):
+                                    extra.extend(r.get(key) or [None,None])
                             wr.writerow([time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(row['ts'])),row['union'],row['shared'],*row['only'],row['output_rate'],row['duplicates'],row['frames']]+[r.get(k) for r in row['rx'] for k in keys]+row.get('timing',{}).get('first',[None,None,None])[:2]+[row.get('timing',{}).get('median_ms'),row.get('timing',{}).get('p95_ms'),row.get('capture',{}).get('dropped'),row.get('capture',{}).get('evicted')]+extra)
                         self.respond(f.getvalue(),'text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="dualsky-history.csv"'})
-                    else: self.respond(rows)
+                    else:
+                        if session['role']=='viewer':
+                            rows=public_history(rows)
+                        self.respond(rows)
                 elif path=='/api/aircraft.csv':
                     rows=app.snapshot()['aircraft']
                     f=io.StringIO(); w=csv.writer(f)
@@ -1453,17 +1594,54 @@ def make_handler(app):
             except (OSError,sqlite3.Error) as exc:
                 self.respond({'error':str(exc)},code=500)
         def do_POST(self):
-            # Only on the node, with a random per-launch token and JSON content type.
-            if not self.local() or self.headers.get('X-DualSky-Token')!=app.secret or app.demo:
-                self.respond({'error':'Local authenticated control required; demo is read-only.'},code=403)
-                return
-            if self.headers.get('Origin') and urllib.parse.urlsplit(self.headers['Origin']).hostname not in ('localhost','127.0.0.1','::1'):
-                self.respond({'error':'Invalid origin'},code=403); return
+            if not self.context_ok() or not self.origin_ok() or not (self.local() or self.secure()) or getattr(app,'demo',False) or getattr(app,'stop',None) is not None and app.stop.is_set():
+                self.respond({'error':'Trusted same-origin administrator connection required.'},code=403);return
             try:
-                n=int(self.headers.get('Content-Length',0))
-                if not 0<n<=16000 or not self.headers.get('Content-Type','').startswith('application/json'):
-                    raise ValueError('Expected small JSON request.')
-                data=json.loads(self.rfile.read(n))
+                if self.path in ('/api/auth/login','/api/auth/setup','/api/auth/guest'):
+                    if not auth or self.headers.get('X-DualSky-Auth')!='1':
+                        self.respond({'error':'Invalid authentication request.'},code=403);return
+                    data=self.read_json()
+                    if self.path.endswith('/setup'):
+                        if not self.local() or not auth.setup(data.get('code'),data.get('password'),self.client_address[0]):
+                            self.respond({'error':'Local setup code rejected.'},code=403);return
+                        self.respond({'ok':True});return
+                    token=auth.guest_login(self.client_address[0],self.secure()) if self.path.endswith('/guest') else auth.login(data.get('role'),data.get('password'),self.client_address[0],self.secure())
+                    if not token:
+                        self.respond({'error':'Invalid credentials.'},code=401);return
+                    self.respond({'ok':True},headers={'Set-Cookie':auth.cookie(token,self.secure())});return
+                session=self.access()
+                token=self.headers.get('X-DualSky-Token','')
+                if not session or not isinstance(token,str) or not hmac.compare_digest(token,session.get('csrf','')):
+                    self.respond({'error':'Authenticated session and CSRF token required.'},code=403);return
+                data=self.read_json()
+                if self.path=='/api/auth/logout':
+                    auth.logout(self.headers.get('Cookie'))
+                    self.respond({'ok':True},headers={'Set-Cookie':auth.cookie(None,self.secure())});return
+                if session['role']!='admin':
+                    self.respond({'error':'Administrator required.'},code=403);return
+                if self.path=='/api/auth/account':
+                    if not auth.verify_admin(data.get('current_password'),self.client_address[0]):
+                        self.respond({'error':'Current administrator password required.'},code=403);return
+                    auth.set_account(data.get('role'),data.get('password'))
+                    self.respond({'ok':True});return
+                if self.path in ('/api/auth/guest-settings','/api/auth/networks','/api/auth/revoke'):
+                    if not auth.verify_admin(data.get('current_password'),self.client_address[0]):
+                        self.respond({'error':'Current administrator password required.'},code=403);return
+                    if self.path.endswith('/guest-settings'):auth.set_guest(data.get('enabled'))
+                    elif self.path.endswith('/networks'):
+                        app.apply_settings({'dashboard':{'trusted_networks':data.get('trusted_networks')}})
+                        auth.audit('trusted_networks_changed','admin')
+                    else:auth.revoke_session(data.get('id'),self.headers.get('Cookie'))
+                    self.respond({'ok':True});return
+                if self.path=='/api/auth/metrics':
+                    self.respond({'token':auth.rotate_metrics()});return
+                if self.path in ('/api/updates/check','/api/updates/download','/api/updates/settings'):
+                    if not getattr(app,'updates',None):raise ValueError('Updater unavailable.')
+                    if self.path.endswith('/settings'):app.updates.configure(data)
+                    else:app.updates.request(download=self.path.endswith('/download'))
+                    auth.audit('updater_request','admin')
+                    self.respond({'ok':True});return
+                auth.audit('control:'+self.path if self.path in ('/api/control','/api/settings','/api/adsbim/check','/api/adsbim/kit','/api/gain-trial/start','/api/gain-trial/cancel','/api/live-tune','/api/discover','/api/reset-coverage') else 'unknown_control','admin')
                 if self.path=='/api/control':
                     idx=data['receiver']; action=data['action']
                     if idx not in (0,1) or action not in ('start','stop','restart'): raise ValueError('Invalid action.')
@@ -1471,6 +1649,7 @@ def make_handler(app):
                         if app.gain_trial.active:raise ValueError('Cancel the gain experiment first')
                         app.receivers[idx].command(action)
                 elif self.path=='/api/settings':
+                    if 'dashboard' in data:raise ValueError('Use the security settings route')
                     app.apply_settings(data)
                 elif self.path=='/api/adsbim/check':
                     self.respond(app.check_addon());return
@@ -1493,11 +1672,15 @@ def make_handler(app):
                     else:
                         self.respond({'devices':app.scan_devices(force=True),'queued':False})
                     return
+                elif self.path=='/api/flight-recorder/trigger':
+                    self.respond({'id':app.flight_recorder.manual()});return
                 elif self.path=='/api/reset-coverage':
                     app.reset_coverage()
                 else:
                     self.respond({'error':'Not found'},code=404); return
                 self.respond({'ok':True})
+            except RateLimited as exc:
+                self.respond({'error':str(exc)},code=429,headers={'Retry-After':'60'})
             except (ValueError, KeyError, TypeError, OSError, RuntimeError, http.client.HTTPException) as exc:
                 self.respond({'error':str(exc)},code=400)
     return Handler
@@ -1575,17 +1758,55 @@ def probe_decoders(cfg):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',type=Path,default=ROOT/'config.json')
+    parser.add_argument('--config',type=Path,help='Explicit configuration; defaults to the matching installed service configuration when registered.')
+    parser.add_argument('--print-runtime-paths',action='store_true',help='Print resolved config/data paths without starting reception.')
     parser.add_argument('--demo',action='store_true',help='Simulated dashboard only; never opens Beast ports or starts SDRs.')
     parser.add_argument('--no-browser',action='store_true')
+    parser.add_argument('--supervised',action='store_true',help='Child of local service host; stdin stop command and monitor heartbeat.')
     parser.add_argument('--data-dir',type=Path,help='Local capture/history/log directory; or DUALSKY_DATA_DIR')
     parser.add_argument('--print-commands',action='store_true')
     parser.add_argument('--probe',action='store_true',help='Run both real Windows decoders in net-only mode to verify their port and JSON compatibility.')
     parser.add_argument('--list-devices',action='store_true',help='List the real TPainter USB enumeration without starting radio reception.')
+    parser.add_argument('--recover-admin',action='store_true',help='Offline local reset of admin credentials; revokes viewer and monitoring credentials.')
+    parser.add_argument('--restore-config',metavar='SNAPSHOT',help='Offline local restore from data/config-snapshots.')
+    parser.add_argument('--enable-lan',nargs=2,metavar=('CERT_PEM','KEY_PEM'),help='Offline configure authenticated direct HTTPS on all IPv4 interfaces.')
+    parser.add_argument('--allowed-host',action='append',default=[],help='Additional trusted TLS hostname (repeat with --enable-lan).')
+    parser.add_argument('--disable-lan',action='store_true',help='Offline restore loopback-only HTTP.')
     args=parser.parse_args()
-    path=args.config.resolve()
     try:
+        chosen=args.data_dir or (os.environ.get('DUALSKY_DATA_DIR') if not args.demo else None)
+        path,directory=runtime_paths(ROOT,args.config,chosen,args.demo)
+        if args.print_runtime_paths:
+            print(json.dumps({'config':str(path),'data_dir':str(directory)}))
+            return
+        if sum(bool(v) for v in (args.recover_admin,args.restore_config,args.enable_lan,args.disable_lan))>1:
+            raise ValueError('Use one offline administration operation at a time.')
+        if args.restore_config:
+            if args.demo:raise ValueError('Offline recovery commands are for the real installation only.')
+            with instance_guard(directory):restore_config(directory,path,args.restore_config,validate)
+            print('Configuration restored. Restart DualSky.')
+            return
         cfg=validate(json.loads(path.read_text(encoding='utf-8')))
+        if args.recover_admin or args.enable_lan or args.disable_lan:
+            if args.demo:raise ValueError('Offline recovery commands are for the real installation only.')
+            with instance_guard(directory):
+                if args.recover_admin:
+                    password=getpass.getpass(f'New administrator password ({MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters; longer recommended): ')
+                    if password!=getpass.getpass('Confirm password: '):raise ValueError('Passwords do not match.')
+                    Auth(directory).recover(password)
+                    print('Administrator reset. Viewer and monitoring credential revoked. Restart DualSky.')
+                else:
+                    new=copy.deepcopy(cfg)
+                    if args.enable_lan:
+                        auth=Auth(directory)
+                        if not auth.ready:raise ValueError('Set up administrator authentication first.')
+                        new['dashboard'].update(host='0.0.0.0',tls_cert=str(Path(args.enable_lan[0]).resolve()),tls_key=str(Path(args.enable_lan[1]).resolve()),allowed_hosts=args.allowed_host)
+                        validate(new);listener(new['dashboard'],auth)
+                    else:
+                        new['dashboard'].update(host='127.0.0.1',tls_cert='',tls_key='',allowed_hosts=[])
+                    snapshot_config(directory,cfg);atomic_json(path,new)
+                    print('Dashboard configuration saved. Restart DualSky to apply.')
+            return
         if args.list_devices or args.print_commands:
             if os.name!='nt': raise RuntimeError('Live SDR enumeration requires Windows.')
             found=discover((ROOT/cfg['decoder_exe']).resolve())
@@ -1599,7 +1820,15 @@ def main():
         if args.probe and args.demo:
             raise ValueError('Choose --probe or --demo, not both.')
         if args.demo:
-            cfg['dashboard']={'host':'127.0.0.1','port':8100}
+            if args.supervised and cfg['dashboard']['tls_cert']:
+                try:
+                    bind,context=listener(cfg['dashboard'],Auth(directory))
+                    if not context:raise RuntimeError('TLS prerequisites incomplete')
+                    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as trial:trial.bind((bind,0))
+                    print('Offline service TLS preflight: '+bind+' (certificate loaded and bind checked)',flush=True)
+                except (OSError,ValueError,RuntimeError) as exc:
+                    print('Offline service TLS preflight failed: '+str(exc),flush=True)
+            cfg['dashboard']={'host':'127.0.0.1','port':8100,'tls_cert':'','tls_key':'','allowed_hosts':[]}
         elif not (ROOT/cfg['decoder_exe']).is_file():
             raise RuntimeError('dump1090 executable not found. Check decoder_exe in config.json.')
         elif os.name!='nt':
@@ -1608,29 +1837,65 @@ def main():
         if args.probe:
             probe_decoders(cfg)
             return
-        app=App(cfg,path,args.demo,data_dir=args.data_dir)
-        server=ThreadingHTTPServer((cfg['dashboard']['host'],cfg['dashboard']['port']),make_handler(app))
-        server.daemon_threads=True
-        try:
-            app.start()
-            url=f'http://127.0.0.1:{cfg["dashboard"]["port"]}/'
-            print(f'DualSky {VERSION} — {url}',flush=True)
-            if args.demo: print('OFFLINE DEMO — no SDRs or Beast listeners',flush=True)
-            else:
-                print(f'Combined Beast: {cfg["beast"]["host"]}:{cfg["beast"]["port"]}',flush=True)
-                print(f'Elected single-clock MLAT Beast: {cfg["beast"]["host"]}:{cfg["mlat"]["port"]}',flush=True)
-                print('Press Ctrl+C to stop both decoders safely.',flush=True)
-            if not args.no_browser:
-                threading.Timer(.7,lambda:webbrowser.open(url)).start()
-            def handle_signal(sig, frame):
-                raise KeyboardInterrupt
-            signal.signal(signal.SIGTERM,handle_signal)
-            server.serve_forever(poll_interval=.5)
-        except KeyboardInterrupt:
-            print('\nStopping DualSky...',flush=True)
-        finally:
-            app.shutdown()
-            server.server_close()
+        with instance_guard(directory):
+            auth=Auth(directory)
+            lan_reason=None
+            try:host,tls=listener(cfg['dashboard'],auth,args.demo)
+            except (OSError,ValueError) as exc:
+                lan_reason='TLS load failed in this process: '+str(exc)
+                print('HTTPS configuration unavailable; using local HTTP:',exc,flush=True)
+                host,tls='127.0.0.1',None
+            app=App(cfg,path,args.demo,data_dir=directory)
+            app.supervised=args.supervised
+            if not lan_reason and cfg['dashboard']['host']!=host:
+                lan_reason='Administrator setup incomplete or TLS certificate/key not configured.'
+            app.dashboard_runtime={'requested_host':cfg['dashboard']['host'],'host':host,'port':cfg['dashboard']['port'],
+                                   'https':bool(tls),'config_path':str(path),'data_path':str(directory),
+                                   'supervised':args.supervised,'listening':False,'reason':lan_reason}
+            dashboard=None
+            try:
+                app.start()
+                if not args.demo:
+                    app.updates=UpdateManager(directory,VERSION)
+                    threading.Thread(target=app.updates.loop,args=(app.stop,),daemon=True,name='release-updater').start()
+                scheme='https' if tls else 'http'
+                browser_host='127.0.0.1' if host=='0.0.0.0' else host
+                url=f'{scheme}://{browser_host}:{cfg["dashboard"]["port"]}/'
+                print(f'DualSky {VERSION} — {url}',flush=True)
+                if args.demo: print('OFFLINE DEMO — no SDRs or Beast listeners',flush=True)
+                else:
+                    if auth.setup_code and not args.supervised:
+                        print('First-run local administrator setup code (keep private): '+auth.setup_code,flush=True)
+                    elif auth.setup_code:print('Run local --recover-admin while service is stopped to create administrator.',flush=True)
+                    if auth.error: print(auth.error,flush=True)
+                    if cfg['dashboard']['host']!=host:
+                        print('LAN dashboard unavailable until administrator setup and direct HTTPS configuration. See PHASE-1.md.',flush=True)
+                    print(f'Combined Beast: {cfg["beast"]["host"]}:{cfg["beast"]["port"]}',flush=True)
+                    print(f'Elected single-clock MLAT Beast: {cfg["beast"]["host"]}:{cfg["mlat"]["port"]}',flush=True)
+                    print('Press Ctrl+C to stop both decoders safely.',flush=True)
+                def report_dashboard(message):
+                    with app.lock:
+                        app.dashboard_runtime['listening']=message.startswith('Dashboard listener ready:')
+                        app.dashboard_runtime['listener_status']=message
+                    print(message,flush=True);app.event(message)
+                dashboard=DashboardSupervisor((host,cfg['dashboard']['port']),make_handler(app,auth),tls,app.stop,report_dashboard,
+                      ready=None if args.no_browser else lambda:threading.Timer(.7,lambda:webbrowser.open(url)).start())
+                dashboard.start()
+                def handle_signal(sig, frame):raise KeyboardInterrupt
+                signal.signal(signal.SIGTERM,handle_signal)
+                if os.name=='nt' and hasattr(signal,'SIGBREAK'):signal.signal(signal.SIGBREAK,handle_signal)
+                if args.supervised:
+                    def supervisor_pipe():
+                        try:sys.stdin.readline()
+                        finally:app.stop.set()
+                    threading.Thread(target=supervisor_pipe,daemon=True,name='service-control').start()
+                while not app.stop.wait(.5):pass
+            except KeyboardInterrupt:
+                print('Stopping DualSky...',flush=True)
+            finally:
+                app.stop.set()
+                if dashboard:dashboard.close()
+                app.shutdown()
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, http.client.HTTPException) as exc:
         print(f'DualSky startup error: {exc}',file=sys.stderr)
         sys.exit(1)

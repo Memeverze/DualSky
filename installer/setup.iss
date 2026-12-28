@@ -8,7 +8,7 @@
 [Setup]
 AppId={{20B5E6E8-1214-44CB-9E0B-1DEF0C0DFB42}
 AppName=DualSky
-AppVersion=1.4.3.1-prototype
+AppVersion=1.4.4-alpha.5
 AppPublisher=Memeverze
 AppPublisherURL=https://github.com/Memeverze/DualSky
 AppSupportURL=https://github.com/Memeverze/DualSky/issues
@@ -24,7 +24,7 @@ AllowNoIcons=yes
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputPath}
-OutputBaseFilename=DualSky-1.4.3.1-Prototype-Setup-x64
+OutputBaseFilename=DualSky-1.4.4-Alpha.5-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -43,6 +43,7 @@ Source: "{#StageDir}\*.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\package-manifest.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\config.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#StageDir}\aircraft_registry.csv"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#StageDir}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -73,11 +74,11 @@ begin
   Result := '';
   { Do not stop or kill either receiver or manager. Require a clean stop. }
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -Command "try { $p = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match ''^(python|pythonw|py)\.exe$'' -and $_.CommandLine -match ''dualsky\.py'' }; if ($p) { exit 20 } } catch { exit 21 }; exit 0"',
+    '-NoProfile -NonInteractive -Command "try { $p = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match ''^(python|pythonw|py)\.exe$'' -and $_.CommandLine -match ''(dualsky|service_host)\.py'' }; if ($p) { exit 20 } } catch { exit 21 }; exit 0"',
     '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     Result := 'Could not check for a running DualSky process. Stop DualSky and retry.'
   else if ExitCode = 20 then
-    Result := 'DualSky is still running. Close its console with Ctrl+C, wait for the decoders to stop, then retry.'
+    Result := 'DualSky is still running. Stop the console or Windows service, wait for the decoders to stop, then retry.'
   else if ExitCode <> 0 then
     Result := 'Could not verify that DualSky has stopped. No files were updated. Check Windows WMI and retry.';
 end;
@@ -98,6 +99,18 @@ begin
       if not MigrationOK then
         SuppressibleMsgBox('DualSky was installed but its existing configuration could not be migrated. It was not replaced. Inspect config.json before launching.', mbError, MB_OK, IDOK);
     end;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  ExitCode: Integer;
+begin
+  Result := True;
+  { Do not orphan an automatic-start service registration. }
+  if Exec(ExpandConstant('{sys}\sc.exe'), 'query DualSky', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0) then begin
+    SuppressibleMsgBox('Remove the optional DualSky Windows service using Remove-DualSkyService.ps1 before uninstalling. Your data is retained.', mbError, MB_OK, IDOK);
+    Result := False;
   end;
 end;
 

@@ -3,11 +3,12 @@ import collections
 import math
 import statistics
 import time
+from network_enrichment import validate_providers
 
 DEFAULT_CAPTURE={'max_gib':0,'reserve_gib':1}
 DEFAULT_POWER={'mode':'off','max_rate':180,'max_aircraft':5,'quiet_minutes':2,
                'max_sleep_minutes':15,'probe_minutes':2,'min_days':3,'mlat_rx2':False,'mlat_rx1':False,'max_exclusive':1,'prewake_minutes':10,'protect_elected':True}
-DEFAULT_ENRICH={'url':'','registry':'aircraft_registry.csv','max_age_seconds':30}
+DEFAULT_ENRICH={'url':'','registry':'aircraft_registry.csv','max_age_seconds':30,'shadow_assist':False}
 
 def validate_settings(cfg):
     for name,default in [('capture',DEFAULT_CAPTURE),('power',DEFAULT_POWER),('enrichment',DEFAULT_ENRICH)]:
@@ -30,6 +31,8 @@ def validate_settings(cfg):
     if not isinstance(e['url'],str) or len(e['url'])>1000 or (e['url'] and not e['url'].startswith(('http://','https://'))):raise ValueError('Enrichment requires an HTTP(S) URL')
     if not isinstance(e['registry'],str) or len(e['registry'])>500:raise ValueError('Invalid registry file')
     bound(e,'max_age_seconds',5,60)
+    e['providers']=validate_providers(e.get('providers',{}))
+    if type(e['shadow_assist']) is not bool:raise ValueError('Invalid network shadow assist setting')
     cfg['retention_days']=max(14,cfg['retention_days'])
     return cfg
 

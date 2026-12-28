@@ -1,6 +1,8 @@
-# DualSky 1.4.3.1 prototype — reception laboratory
+# DualSky v1.4.4 Alpha 1 — reception laboratory
 
 **Windows:** use the [one-click installer in Releases](https://github.com/Memeverze/DualSky/releases) for an embedded Python runtime and the modified decoder. For an in-place upgrade, stop DualSky, back up the existing folder, then select that folder in Setup. Existing configuration, DLLs and history are preserved; no USB driver or feeder changes are made.
+
+**New in v1.4.4 Alpha 1:** authenticated WebUI, optional direct HTTPS LAN access, administrator/viewer roles, scoped Prometheus credentials, optional Windows service/watchdog, independent dashboard recovery, validated configuration snapshots and verified GitHub release staging. See [PHASE-1.md](PHASE-1.md) for migration, service installation, certificate trust, and recovery. The existing receiver/MLAT design is preserved. Unattended installation is intentionally not enabled for unsigned releases.
 
 **Source-only GitHub checkout.** Install your own known-working Win32 TPainter
 decoder binary folder (including its V4-compatible RTL-SDR DLL) as described
