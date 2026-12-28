@@ -78,6 +78,11 @@ if (!(Test-Path -LiteralPath $python -PathType Leaf) -or !(Test-Path -LiteralPat
 Write-Host "Private transaction folder: $transactionPath"
 $argsForHelper=@($Mode.ToLowerInvariant(),'--root',$root,'--data',$data,'--transaction',$transactionPath,'--confirm')
 if ($Mode -eq 'Apply') { $argsForHelper+=@('--config',$configFile,'--manifest',$doc,'--signer',$SignerSha256.ToLowerInvariant()) }
-& $python -B $helper @argsForHelper
-if ($LASTEXITCODE -ne 0) { throw "Transaction failed/refused. Inspect $transactionPath and preserve the private backup." }
+$oldShell=$env:DUALSKY_PWSH
+try {
+    $env:DUALSKY_PWSH=Join-Path $PSHOME 'pwsh.exe'
+    & $python -B $helper @argsForHelper
+    $helperExit=$LASTEXITCODE
+} finally { $env:DUALSKY_PWSH=$oldShell }
+if ($helperExit -ne 0) { throw "Transaction failed/refused. Inspect $transactionPath and preserve the private backup." }
 Write-Host 'Receiver remains stopped. Start manually after reviewing the result.'

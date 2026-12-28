@@ -295,12 +295,23 @@ def rollback(root,data,tx):
             if marker.get('transaction')!=str(tx):raise RuntimeError('Different update transaction owns this data directory')
         rollback_locked(root,data,tx,doc)
 
+def powershell():
+    # Use the calling PowerShell 7 runtime. Launching Windows PowerShell 5.1
+    # with inherited PS7 module paths can break Get-Acl and signature cmdlets.
+    if os.name!='nt':raise RuntimeError('Windows PowerShell 7 required')
+    raw=os.environ.get('DUALSKY_PWSH')
+    if not raw:raise RuntimeError('Use Apply-DualSkyUpdate.ps1 from PowerShell 7')
+    exe=Path(raw)
+    if not exe.is_absolute() or exe.name.lower()!='pwsh.exe' or not exe.is_file():raise RuntimeError('Invalid PowerShell 7 runtime')
+    assert_regular(exe)
+    return exe
+
 def verify_publisher(package,pin):
     if os.name!='nt':raise RuntimeError('Authenticode verification requires Windows')
     if not isinstance(pin,str) or not SHA.fullmatch(pin.lower()):raise ValueError('Provide independently trusted SHA-256 signer certificate fingerprint')
     # Env values are data, never interpolated into commands.
     env={**os.environ,'DUALSKY_PACKAGE':str(package),'DUALSKY_SIGNER':pin.upper()}
-    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    ps=powershell()
     script="""$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath $env:DUALSKY_PACKAGE;
 if ($s.Status -ne 'Valid' -or !$s.SignerCertificate) { throw 'No valid Windows-trusted Authenticode signature' };
 $h=[Security.Cryptography.SHA256]::Create(); try { $pin=([BitConverter]::ToString($h.ComputeHash($s.SignerCertificate.RawData))).Replace('-','') } finally { $h.Dispose() };
@@ -310,7 +321,7 @@ if ($pin -cne $env:DUALSKY_SIGNER) { throw 'Publisher certificate pin mismatch' 
 def assert_private_transaction(tx):
     if os.name!='nt':raise RuntimeError('Windows required')
     env={**os.environ,'DUALSKY_TX':str(tx)}
-    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    ps=powershell()
     script="""$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:DUALSKY_TX;
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;
 $allowed=@($me,'S-1-5-18','S-1-5-32-544');
@@ -323,7 +334,7 @@ foreach ($r in $a.Access) { if ($r.AccessControlType -eq 'Allow') {
 
 def assert_windows_stopped():
     if os.name!='nt':raise RuntimeError('Apply/rollback require a Windows installation')
-    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    ps=powershell()
     script=r"""$ErrorActionPreference='Stop'; $svc=Get-CimInstance Win32_Service -Filter "Name='DualSky'";
 if ($svc -and ($svc.State -ne 'Stopped' -or $svc.StartMode -ne 'Disabled')) { throw 'Stop and temporarily disable DualSky service startup first' };
 $p=Get-CimInstance Win32_Process | Where-Object {$_.Name -match '^(python|pythonw|py)\.exe$' -and $_.CommandLine -match '(dualsky|service_host)\.py'};
