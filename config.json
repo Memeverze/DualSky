@@ -28,7 +28,7 @@
   "aircraft_ttl_seconds": 35,
   "receivers": [
     {
-      "name": "RTL-SDR V3c • Official",
+      "name": "RTL-SDR V3c \u2022 Official",
       "device_identity": null,
       "base_port": 31000,
       "gain": 49.6,
@@ -43,7 +43,7 @@
       "extra_args": []
     },
     {
-      "name": "RTL-SDR V4 • Clone",
+      "name": "RTL-SDR V4 \u2022 Clone",
       "device_identity": null,
       "base_port": 32000,
       "gain": 49.6,
@@ -79,7 +79,22 @@
   "enrichment": {
     "url": "",
     "registry": "aircraft_registry.csv",
-    "max_age_seconds": 30
+    "max_age_seconds": 30,
+    "providers": {
+      "adsbfi": {
+        "enabled": false,
+        "daily_limit": 5760
+      },
+      "adsblol": {
+        "enabled": false,
+        "daily_limit": 500
+      },
+      "airplanes": {
+        "enabled": false,
+        "daily_limit": 500
+      }
+    },
+    "shadow_assist": false
   },
   "mlat": {
     "port": 30035,

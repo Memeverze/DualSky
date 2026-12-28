@@ -1,6 +1,6 @@
-# DualSky 1.4.4 Alpha 3 — Windows installer
+# DualSky 1.4.4 Alpha 4 — Windows installer
 
-Download and run **DualSky-1.4.4-Alpha.3-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.4-Alpha.4-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -20,6 +20,24 @@ Port 30005 is combined ADS-B; 30035 is elected single-clock MLAT.
 Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
+
+## New in Alpha 4 — network position correlation
+
+- Opt-in adsb.fi, adsb.lol and Airplanes.live lookups in Capture & forecast.
+- Local/peer/feeder positions are preferred; fixed HTTPS origins receive only
+  recently observed, decoder-accepted ICAO addresses lacking a fresh position.
+- Per-provider persistent request budgets, pacing, cooldowns, and current
+  RX1/RX2 correlated range statistics, separate from RF measurements.
+- Optional network-backed AP and one-bit soft-bit candidate plausibility research (shadow only).
+- Aggregate network correlation columns in history CSV. No provider data is
+  synthesised into Beast/MLAT, used for clock election, or used to inflate RF range.
+- Admin-only network diagnostics; network-derived aircraft fields and station
+  coordinates are withheld from authenticated viewers.
+- Four-character minimum password, retaining existing authentication. Strong
+  unique administrator passwords are recommended.
+
+See NETWORK-ENRICHMENT.md for setup, quotas and provider terms. All network
+lookups are disabled by default. No paid subscriptions are created.
 
 ## New in Alpha 3 — service LAN correction
 - A matching service registration now selects the canonical service configuration and data directory for normal launch and LAN setup, unless explicitly overridden.

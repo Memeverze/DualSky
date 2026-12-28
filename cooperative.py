@@ -56,6 +56,37 @@ def ap_address(p):
         return modes_crc(p[:-3]) ^ int.from_bytes(p[-3:],'big')
     return None
 
+def _ap_syndromes():
+    # AP is linear over GF(2). Precompute the address delta for each
+    # non-header bit; testing a weak bit then needs only XOR and a lookup.
+    result={}
+    for length in (7,14):
+        deltas={}
+        for bit in range(5,length*8):
+            mask=bytearray(length);mask[bit//8]=128>>(bit%8)
+            deltas[bit]=modes_crc(mask[:-3]) ^ int.from_bytes(mask[-3:],'big')
+        result[length]=deltas
+    return result
+
+AP_SYNDROMES=_ap_syndromes()
+
+def network_ap_hypothesis(raw, confidence, address, hints, now):
+    """Only classify full AP candidates; never return repaired message bytes.
+
+    An address match is not a CRC proof for an AP frame. The network can
+    include our own feeder, so these counts are plausibility evidence only.
+    """
+    if address is None or len(raw) not in AP_SYNDROMES:return None
+    if hints.get(address,0)>now:return 'network_ap_matches'
+    if not confidence or len(confidence)!=len(raw)*8:return None
+    # Exclude header changes, limit trials to four very weak bits. Scores are
+    # packet-relative native softbits, not calibrated probabilities.
+    weak=sorted((abs(v),i) for i,v in enumerate(confidence) if i>=5 and abs(v)<=12)[:4]
+    matches=[i for _,i in weak if hints.get(address ^ AP_SYNDROMES[len(raw)][i],0)>now]
+    if len(matches)==1:return 'network_one_bit_hypotheses'
+    if len(matches)>1:return 'network_ambiguous_hypotheses'
+    return None
+
 def candidate_parse(f):
     # C message: sequence, raw 12 MHz ticks, actual whole bits, stage,
     # score/result, phase trial, corrected bits, bytes. Never infer missing bytes.
@@ -191,6 +222,7 @@ class Cooperation:
         self.counts=[collections.Counter(),collections.Counter()]
         self.shadow_pairs=0;self.ambiguous=0;self.shadow_recovered=0
         self.soft_recovered=0;self.soft_seen={}
+        self.network_hints={}
         self.recent=collections.deque(maxlen=100);self.shadow_seen={};self.next_cache_cleanup=0
     def reset_receiver(self,rx):
         with self.lock:
@@ -202,6 +234,17 @@ class Cooperation:
             peer=self.cache[1-rx];local=self.cache[rx]
             return [(a,min(120,int(120-(now-t)))) for a,t in sorted(peer.items(),key=lambda x:-x[1])
                     if 0<=now-t<119 and now-local.get(a,-1000)>120][:16]
+    def set_network_hints(self, positions, max_age, wall=None, mono=None):
+        """These are never added to either native peer cache."""
+        wall=time.time() if wall is None else wall
+        mono=time.monotonic() if mono is None else mono
+        hints={}
+        for key,row in positions.items():
+            age=wall-row['ts']
+            if 0<=age<max_age and key not in ('000000','ffffff'):
+                hints[int(key,16)]=mono+max_age-age
+        with self.lock:self.network_hints=hints
+
     def observe(self,rx,c,now=None):
         now=time.monotonic() if now is None else now
         raw=c['raw']; stage=c['stage']
@@ -222,6 +265,9 @@ class Cooperation:
                     self.cache[rx][a]=now
             if stage!=2:
                 ap=ap_address(raw)
+                if stage in (0,1) and ap is not None and self.network_hints:
+                    research=network_ap_hypothesis(raw,c.get('confidence'),ap,self.network_hints,now)
+                    if research:self.counts[rx][research]+=1
                 if ap is not None and now-self.cache[1-rx].get(ap,-1000)<=120 and now-self.cache[rx].get(ap,-1000)>120:
                     self.counts[rx]['peer_cache_candidates']+=1
                 p=self.pending[1-rx]
@@ -310,6 +356,7 @@ class Cooperation:
             return {'mode':'shadow','ownership':owners,'handoffs':self.handoff_count,
                     'recent_handoffs':list(self.handoffs)[:12],'candidates':[dict(c) for c in self.counts],
                     'verified_cache':[sum(now-t<=120 for t in c.values()) for c in self.cache],
+                    'network_hints':sum(t>now for t in self.network_hints.values()),
                     'shadow_pairs':self.shadow_pairs,'shadow_recovered':self.shadow_recovered,'soft_recovered':self.soft_recovered,
                     'ambiguous':self.ambiguous,'hypotheses':list(self.recent)[:10],
                     'journal':self.journal.info() if self.journal else None}

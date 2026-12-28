@@ -17,8 +17,8 @@ class Fixture:
     cfg=json.loads((ROOT/'config.json').read_text())
     def snapshot(self):
         return dict(version='test',ts=1,uptime=3,demo=False,
-              site={'name':'fixture'},receivers=[{'device_identity':{'serial':'private'},'error':'private-path'}],
-              aircraft=[],comparison={},merge={},outputs=[{'host':'10.0.0.1','clients':[{'ip':'10.0.0.2'}]}],
+              site={'name':'fixture','latitude':50.1,'longitude':10.1},receivers=[{'device_identity':{'serial':'private'},'error':'private-path'}],
+              aircraft=[{'hex':'aa0001','lat':50.2,'lon':10.2,'bearing':120,'registry':{'registration':'PRIVATE_TEST'},'correlated_ranges_nm':[12.3,None],'correlated_sources':['adsb.fi ADS-B',None]}],comparison={},merge={},outputs=[{'host':'10.0.0.1','clients':[{'ip':'10.0.0.2'}]}],
               config={'secret':'private'}, discovery={'serial':'private'})
     def reset_coverage(self):self.reset=True
 
@@ -146,6 +146,9 @@ class HTTPAuthTest(unittest.TestCase):
     def test_viewer_and_monitoring_scope(self):
         self.auth.recover(PASSWORD);self.auth.set_account('viewer',PASSWORD)
         viewer=self.login('viewer');code,snap,_=self.req('/api/state',headers=viewer)
+        self.assertIsNone(snap['site']['latitude']);self.assertIsNone(snap['site']['longitude'])
+        self.assertIsNone(snap['aircraft'][0]['lat']);self.assertIsNone(snap['aircraft'][0]['lon'])
+        self.assertEqual(snap['aircraft'][0]['registry'],{});self.assertEqual(snap['aircraft'][0]['correlated_ranges_nm'],[None,None])
         self.assertEqual(code,200);self.assertFalse(snap['can_control']);self.assertNotIn('control_token',snap)
         self.assertNotIn('private',json.dumps(snap));self.assertIn('hidden',json.dumps(snap))
         for path in ('/api/log','/api/history.csv','/api/aircraft.csv','/api/feeder','/api/rf-lab'):

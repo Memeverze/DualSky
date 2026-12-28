@@ -14,7 +14,8 @@ from geometry import range_bearing
 ICAO=re.compile(r'^[0-9a-f]{6}$')
 
 def finite(v):
-    return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+    try:return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+    except OverflowError:return False
 
 def registry_load(path):
     out={}
@@ -25,7 +26,7 @@ def registry_load(path):
                 out[key]={k:str(r.get(k) or '')[:120] for k in ('registration','type','operator')}
     return out
 
-def parse_positions(doc,max_age,now=None):
+def parse_positions(doc,max_age,now=None,provider=None):
     now=time.time() if now is None else now
     if not isinstance(doc,dict):raise ValueError('Expected a JSON object')
     source_time=doc.get('now')
@@ -42,6 +43,9 @@ def parse_positions(doc,max_age,now=None):
         if not ICAO.fullmatch(key) or not all(finite(v) for v in (lat,lon,age)) or not -90<=lat<=90 or not -180<=lon<=180 or age<0 or age+max(0,now-source_time)>max_age:continue
         markers=r.get('mlat')
         kind='Feeder MLAT' if r.get('type')=='mlat' or (isinstance(markers,list) and any(x in ('lat','lon') for x in markers)) else 'Feeder position'
+        if provider:
+            # Distinguish network-derived positions from local RF telemetry.
+            kind=provider+(' MLAT' if kind=='Feeder MLAT' else ' ADS-B' if r.get('type')=='adsb_icao' else ' position')
         out[key]={'lat':lat,'lon':lon,'ts':source_time-age,'source':kind,
                   'registration':str(r.get('r') or '')[:120],'type':str(r.get('t') or '')[:120]}
     return out
@@ -81,6 +85,6 @@ def correlate(aa,bb,external,site,registry,now,max_age):
                 result['correlated_ranges_nm'][i]=round(distance,2)
                 result['correlated_sources'][i]=pos['source']
                 result['correlated_age_seconds'][i]=round(now-pos['ts'],1)
-    if ext and not result['registry']:
+    if ext and 0<=now-ext['ts']<=max_age and not result['registry']:
         result['registry']={'registration':ext.get('registration',''),'type':ext.get('type','')}
     return result

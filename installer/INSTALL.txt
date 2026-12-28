@@ -1,4 +1,4 @@
-DualSky 1.4.4 Alpha 3
+DualSky 1.4.4 Alpha 4
 
 Before upgrading, stop the old DualSky console with Ctrl+C and back up its
 installation folder and data. Choose the existing installation directory in
@@ -32,3 +32,6 @@ for a normal upgrade. Do not use Update-x64.exe as a normal installer.
 
 Service mode now resolves the same active configuration from normal launch
 and Configure-DualSkyLAN.ps1. Diagnostics shows effective listener status.
+
+Alpha 4: see NETWORK-ENRICHMENT.md for the opt-in external position providers
+and their local-only analytics.

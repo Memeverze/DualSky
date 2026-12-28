@@ -97,21 +97,21 @@ try {
     $stageDir=Join-Path $target 'data/update-staging'
     $backupRoot=Join-Path $env:RUNNER_TEMP ('DualSky update tests ' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $stageDir | Out-Null
-    $name='DualSky-1.4.4-Alpha.3-Update-x64.exe'
+    $name='DualSky-1.4.4-Alpha.4-Update-x64.exe'
     $staged=Join-Path $stageDir $name
     Copy-Item -LiteralPath $bundle -Destination $staged
     $meta=Join-Path $stageDir "$name.json"
     function Write-StageMetadata {
         @{
-            tag='v1.4.4-alpha.3';name=$name;size=(Get-Item -LiteralPath $staged).Length
+            tag='v1.4.4-alpha.4';name=$name;size=(Get-Item -LiteralPath $staged).Length
             sha256=(Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
-            url="https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.3/$name"
+            url="https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.4/$name"
         } | ConvertTo-Json | Set-Content -LiteralPath $meta -Encoding utf8NoBOM
     }
     # Only change the version declaration of the fixture so the signed copy is a
     # strictly newer release; no real user installation or downgrade bypass.
     $manager=Join-Path $target 'dualsky.py'
-    $oldCode=(Get-Content -LiteralPath $manager -Raw).Replace('VERSION = "1.4.4-alpha.3"','VERSION = "1.4.4-alpha.1"')
+    $oldCode=(Get-Content -LiteralPath $manager -Raw).Replace('VERSION = "1.4.4-alpha.4"','VERSION = "1.4.4-alpha.1"')
     Set-Content -LiteralPath $manager -Value $oldCode -Encoding utf8NoBOM
     $oldHash=(Get-FileHash -LiteralPath $manager).Hash
     Write-StageMetadata
@@ -137,7 +137,7 @@ try {
         & (Join-Path $target 'Apply-DualSkyUpdate.ps1') -InstallDir $target -DataDir (Join-Path $target 'data') -Config $config -BackupRoot $backupRoot -Manifest $meta -SignerSha256 $pin -ConfirmMaintenance
         $committed=@(Get-ChildItem -LiteralPath $backupRoot -Directory | Where-Object { (Test-Path (Join-Path $_.FullName 'transaction.json')) -and (Get-Content (Join-Path $_.FullName 'transaction.json') -Raw | ConvertFrom-Json).state -eq 'committed' })
         if ($committed.Count -ne 1) { throw 'Missing committed update transaction' }
-        if (!(Select-String -LiteralPath $manager -SimpleMatch 'VERSION = "1.4.4-alpha.3"') -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Signed transaction failed to preserve program/config/data/driver' }
+        if (!(Select-String -LiteralPath $manager -SimpleMatch 'VERSION = "1.4.4-alpha.4"') -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Signed transaction failed to preserve program/config/data/driver' }
         Write-Host 'PASS: dedicated extract-only signed payload, verified backup and no-hardware post-update probe.'
         $tx=$committed[0].FullName
         & (Join-Path $tx 'tools/Apply-DualSkyUpdate.ps1') -Mode Rollback -InstallDir $target -DataDir (Join-Path $target 'data') -Transaction $tx -ConfirmMaintenance

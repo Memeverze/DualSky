@@ -47,10 +47,11 @@ from mlat_router import validate_mlat, ModeSQuality, Selector, MlatRouter
 from mlat_composite import CompositeQuality
 from mlat_feedback_bridge import fetch_feedback
 from enrichment import registry_load, fetch as fetch_positions, correlate
+from network_enrichment import NetworkPositions, eligible, PROVIDERS
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.4-alpha.3"
+VERSION = "1.4.4-alpha.4"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -647,6 +648,9 @@ class App:
         self.forecast_error=None
         self.forecast_time=None
         self.external_positions={}
+        self.network_positions=NetworkPositions(self.data_dir)
+        self.network_report={}
+        self.feeder_position_count=0
         self.registry={}
         self.enrichment_error=None
         self.enrichment_time=None
@@ -892,10 +896,19 @@ class App:
                 'networks':copy.deepcopy(self.feedback_doc['networks']) if self.feedback_doc else [],
                 'eligible_hosts':self.feedback_doc['eligible_hosts'] if self.feedback_doc else 0,
                 'stats_window_seconds':self.feedback_doc['stats_window_seconds'] if self.feedback_doc else None}
+            network_report=copy.deepcopy(self.network_report)
+            for provider in network_report.values():
+                label=provider['label']+' '
+                ranges=[[row['correlated_ranges_nm'][i] for row in snap['aircraft']
+                         if (row['correlated_sources'][i] or '').startswith(label)
+                         and row['correlated_ranges_nm'][i] is not None] for i in range(2)]
+                provider['correlated_counts']=[len(v) for v in ranges]
+                provider['correlated_p95_nm']=[percentile(v,.95) for v in ranges]
+                provider['correlated_max_nm']=[max(v,default=None) for v in ranges]
             snap['analytics']={'forecast':copy.deepcopy(self.prediction),'updated':self.forecast_time,'error':self.forecast_error,
                                'power':{'profile':self.receivers[1].profile,'profiles':[r.profile for r in self.receivers],'target_profiles':list(self.power_policy.profiles),'reason':self.power_transition_reason or self.power_policy.reason,
                                         'manual_override_seconds':max(0,round(self.power_override_until-time.monotonic()))},
-                               'enrichment':{'positions':len(self.external_positions),'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
+                               'enrichment':{'positions':self.feeder_position_count,'network':network_report,'registry':len(self.registry),'updated':self.enrichment_time,'error':self.enrichment_error}}
         with self.lock:
             snap['feeder']=compare_feeder(self.feeder_doc,self.cfg['feeder'],[a['hex'] for a in snap['aircraft']],now)
             snap['rf_lab']={'groups':grouped(snap['aircraft']),'history':copy.deepcopy(self.rf_report),'gain_plan':gain_plan(snap),'operations':operations(snap),
@@ -908,6 +921,8 @@ class App:
                 'union':snap['comparison']['union'],'shared':snap['comparison']['shared'],'only':snap['comparison']['only'],
                 'output_rate':snap['merge']['rate'],'duplicates':snap['merge']['duplicates'],'frames':snap['merge']['frames'],
                 'timing':snap['timing'],'capture':snap['capture'],'power':snap['analytics']['power'],'mlat':snap['mlat'],
+                'network_enrichment':{name:{k:r.get(k) for k in ('requests_today','daily_limit','fresh_positions','matches_session','correlated_counts','correlated_p95_nm','correlated_max_nm')}
+                                      for name,r in snap['analytics'].get('enrichment',{}).get('network',{}).items()},
                 'rf_lab':{'trial':snap['rf_lab']['trial'],'tuning_exclusion_s':snap['cooperative']['tuning_exclusion_s'],'conditional':snap['rf_lab']['conditional'],'groups':snap['rf_lab']['groups']},
                 'cooperative':{k:snap['cooperative'][k] for k in ('ownership','handoffs','candidates','verified_cache','shadow_recovered','soft_recovered','decoders','gain_study')}}
 
@@ -1068,7 +1083,10 @@ class App:
         registry_version=None
         registry_error=None
         while not self.stop.is_set():
-            with self.lock:settings=copy.deepcopy(self.cfg['enrichment'])
+            with self.lock:
+                settings=copy.deepcopy(self.cfg['enrichment'])
+                site=copy.deepcopy(self.cfg['site'])
+                poll_seconds=self.cfg['poll_seconds']
             errors=[]
             now=time.time()
             if now>=registry_at:
@@ -1091,7 +1109,18 @@ class App:
             except (OSError,ValueError,http.client.HTTPException) as exc:
                 positions={};errors.append(str(exc))
             with self.lock:
-                self.external_positions=positions
+                rec=[r.snapshot(time.time()) for r in self.receivers]
+                ids=eligible(rec,positions,time.time(),settings['max_age_seconds'],poll_seconds,site)
+            count=len(positions)
+            network,report=self.network_positions.poll(ids,settings['providers'],settings['max_age_seconds'])
+            with self.lock:
+                # A setting changed during a request: do not publish old results.
+                if self.cfg['enrichment']!=settings or self.cfg['site']!=site:
+                    continue
+                self.external_positions={**network,**positions}
+                self.feeder_position_count=count
+                self.network_report=report
+                self.cooperation.set_network_hints(network if settings['shadow_assist'] else {},settings['max_age_seconds'])
                 self.enrichment_error='; '.join(errors) or None
                 self.enrichment_time=time.time()
             self.stop.wait(15)
@@ -1268,7 +1297,7 @@ class App:
             for section,keys in [('capture',('max_gib','reserve_gib')),
                                  ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','softbits','peer_hints','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
                                  ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive','prewake_minutes','protect_elected')),
-                                 ('enrichment',('url','registry','max_age_seconds')),
+                                 ('enrichment',('url','registry','max_age_seconds','providers','shadow_assist')),
                                  ('feeder',('enabled','url','interval_seconds')),
                                  ('mlat',('mode','window_seconds','hold_seconds','cooldown_seconds','min_pairs','margin_db','min_rate_ratio','min_win_fraction','failover_silence_seconds','strategy','score_margin','feedback_url','feedback_max_age_seconds'))]:
                 if section in data:
@@ -1278,6 +1307,9 @@ class App:
             snapshot_config(self.data_dir,before)
             atomic_json(self.config_path,after)
             self.cfg=after
+            if before['enrichment']!=after['enrichment'] or before['site']!=after['site']:
+                self.external_positions={};self.network_report={};self.feeder_position_count=0
+                self.cooperation.set_network_hints({},after['enrichment']['max_age_seconds'])
             if before['feeder']!=after['feeder']:
                 self.feeder_doc=None
                 if not after['feeder']['enabled']:self.addon_release=None
@@ -1415,6 +1447,15 @@ def make_handler(app,auth=None):
             allowed=('version','ts','uptime','demo','site','receivers','aircraft','comparison','merge','outputs')
             snap={k:snap[k] for k in allowed}
             snap['config']={'retention_days':app.cfg['retention_days']}
+            # Keep receiver metrics, but do not leak station coordinates or network-derived aircraft metadata.
+            snap['site']={'name':'Receiver site','latitude':None,'longitude':None}
+            for aircraft in snap['aircraft']:
+                aircraft['has_position']=aircraft.get('lat') is not None
+                for k in ('lat','lon','bearing','pos_ts','registry'):
+                    aircraft[k]=None if k!='registry' else {}
+                aircraft['correlated_ranges_nm']=[None,None]
+                aircraft['correlated_sources']=[None,None]
+                aircraft['correlated_age_seconds']=[None,None]
             for r in snap['receivers']:
                 for k in ('device_identity','identity_proof','identity_error','pid','error','poll_error'):r.pop(k,None)
             for o in snap['outputs']:
@@ -1477,7 +1518,8 @@ def make_handler(app,auth=None):
                         f=io.StringIO()
                         wr=csv.writer(f)
                         keys=['rate','aircraft','positions','max_live_nm','p95_nm','signal','noise','avg_beast_dbfs','samples_dropped','accepted_clean','accepted_repaired','bad','state','profile','http_age']
-                        wr.writerow(['timestamp_utc','union_aircraft','shared_aircraft','rx1_only','rx2_only','merged_rate','duplicates_total','merged_frames_total']+[f'rx{i+1}_{k}' for i in range(2) for k in keys]+['rx1_first_total','rx2_first_total','timing_median_ms','timing_p95_ms','capture_dropped_total','capture_evictions_total','mlat_source','mlat_source_changes_total','mlat_clock_resets_total','mlat_heartbeats_total','mlat_rx1_quarantined_total','mlat_rx2_quarantined_total','mlat_rx1_confirmed_resets_total','mlat_rx2_confirmed_resets_total','mlat_matched_snr_delta_db','mlat_composite_rx1_score','mlat_composite_rx2_score','mlat_feedback_reports','mlat_feedback_eligible_hosts','mlat_network_comparable'])
+                        network_fields=('requests_today','fresh_positions','matches_session','rx1_correlated_count','rx2_correlated_count','rx1_correlated_p95_nm','rx2_correlated_p95_nm','rx1_correlated_max_nm','rx2_correlated_max_nm')
+                        wr.writerow(['timestamp_utc','union_aircraft','shared_aircraft','rx1_only','rx2_only','merged_rate','duplicates_total','merged_frames_total']+[f'rx{i+1}_{k}' for i in range(2) for k in keys]+['rx1_first_total','rx2_first_total','timing_median_ms','timing_p95_ms','capture_dropped_total','capture_evictions_total','mlat_source','mlat_source_changes_total','mlat_clock_resets_total','mlat_heartbeats_total','mlat_rx1_quarantined_total','mlat_rx2_quarantined_total','mlat_rx1_confirmed_resets_total','mlat_rx2_confirmed_resets_total','mlat_matched_snr_delta_db','mlat_composite_rx1_score','mlat_composite_rx2_score','mlat_feedback_reports','mlat_feedback_eligible_hosts','mlat_network_comparable']+[f'{name}_{field}' for name in PROVIDERS for field in network_fields])
                         for row in rows:
                             m=row.get('mlat',{});clocks=m.get('clock_health') or [{},{}]
                             clocks=(list(clocks)+[{},{}])[:2]
@@ -1488,6 +1530,11 @@ def make_handler(app,auth=None):
                                    m.get('quality',{}).get('median_snr_delta_db'),*scores,
                                    len(m.get('feedback',{}).get('networks') or []) if 'feedback' in m else None,
                                    m.get('feedback',{}).get('eligible_hosts'),m.get('composite',{}).get('network',{}).get('ready')]
+                            for name in PROVIDERS:
+                                r=row.get('network_enrichment',{}).get(name,{})
+                                extra.extend([r.get('requests_today'),r.get('fresh_positions'),r.get('matches_session')])
+                                for key in ('correlated_counts','correlated_p95_nm','correlated_max_nm'):
+                                    extra.extend(r.get(key) or [None,None])
                             wr.writerow([time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(row['ts'])),row['union'],row['shared'],*row['only'],row['output_rate'],row['duplicates'],row['frames']]+[r.get(k) for r in row['rx'] for k in keys]+row.get('timing',{}).get('first',[None,None,None])[:2]+[row.get('timing',{}).get('median_ms'),row.get('timing',{}).get('p95_ms'),row.get('capture',{}).get('dropped'),row.get('capture',{}).get('evicted')]+extra)
                         self.respond(f.getvalue(),'text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="dualsky-history.csv"'})
                     else:
