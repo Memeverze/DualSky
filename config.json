@@ -5,8 +5,11 @@
     "longitude": null
   },
   "dashboard": {
-    "host": "127.0.0.1",
-    "port": 8099
+    "host": "0.0.0.0",
+    "port": 8099,
+    "tls_cert": "",
+    "tls_key": "",
+    "allowed_hosts": []
   },
   "beast": {
     "host": "0.0.0.0",

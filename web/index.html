@@ -8,7 +8,22 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="shell">
+<section id="authGate" class="auth-gate" aria-labelledby="authTitle">
+  <div class="panel auth-panel">
+    <div class="brand"><img class="brand-icon" src="/icons/radar-64.webp" width="44" height="44" alt=""><div><strong>DualSky</strong><small>Secure receiver administration</small></div></div>
+    <h1 id="authTitle">Connecting…</h1>
+    <p id="authHint" class="muted">Checking the local receiver session.</p>
+    <form id="authForm" class="hidden">
+      <div class="field" id="authRoleField"><label for="authRole">Account</label><select id="authRole"><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></div>
+      <div class="field hidden" id="setupCodeField"><label for="setupCode">Local setup code</label><input id="setupCode" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required minlength="12" maxlength="256"></div>
+      <div class="field hidden" id="confirmPasswordField"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256"></div>
+      <button type="submit" id="authSubmit" class="primary">Sign in</button>
+    </form>
+    <p id="authError" class="notice hidden" role="alert"></p>
+  </div>
+</section>
+<div class="shell hidden" id="dashboardShell">
 <aside class="sidebar">
   <div class="brand"><img class="brand-icon" src="/icons/radar-64.webp" alt="" width="44" height="44"><div><strong>DualSky</strong><small>ADS-B diversity receiver</small></div></div>
   <nav id="nav">
@@ -26,7 +41,7 @@
   <div class="sidebar-bottom"><div class="mini-label">OUTPUT STREAMS</div><div id="sideOutputs"></div><div class="side-footer"><span class="dot" id="linkDot"></span><span id="linkStatus">Connecting…</span><span id="version"></span></div></div>
 </aside>
 <main>
-  <header><div><div class="eyebrow" id="siteName">RECEIVER STATION</div><h1 id="pageTitle">Overview</h1></div><div class="header-right"><span id="demoTag" class="pill warn hidden">OFFLINE DEMO</span><span class="pill" id="clock">--:--:--</span><span class="pill" id="uptime">Uptime —</span><span class="live" id="live"><span class="dot"></span>Connecting</span></div></header>
+  <header><div><div class="eyebrow" id="siteName">RECEIVER STATION</div><h1 id="pageTitle">Overview</h1></div><div class="header-right"><span id="demoTag" class="pill warn hidden">OFFLINE DEMO</span><span class="pill" id="clock">--:--:--</span><span class="pill" id="uptime">Uptime —</span><span class="live" id="live"><span class="dot"></span>Connecting</span><button id="signOut" class="secondary hidden" type="button">Sign out</button></div></header>
   <div id="alerts"></div>
   <div class="view" id="overview">
     <div class="summary-grid" id="summary"></div>
@@ -112,8 +127,23 @@
   </div>
   <div class="view hidden" id="settings">
     <section class="panel"><div class="panel-head"><div><h2>Station & receiver settings</h2><small>Settings are persisted in config.json. Receiver changes restart affected decoders.</small></div></div><div id="settingsForm"></div></section>
+    <section class="panel below hidden" id="updatesPanel"><div class="panel-head"><div><h2>DualSky updates</h2><small>Official GitHub releases · verified download only</small></div><span class="badge" id="updateBadge"></span></div>
+      <div id="updateFacts"></div><div class="field-row"><div class="field"><label for="updateChannel">Release channel</label><select id="updateChannel"><option value="stable">Stable</option><option value="prototype">Prototype (includes alpha/beta)</option></select></div>
+      <div class="check-group"><label><input type="checkbox" id="updateEnabled"> Automatic checks</label><label><input type="checkbox" id="updateAutoDownload"> Automatically stage verified installer</label></div></div>
+      <div class="toolbar"><button class="primary" id="saveUpdateSettings">Save update settings</button><button class="secondary" id="checkUpdates">Check now</button><button class="secondary" id="stageUpdate">Stage installer</button></div>
+      <pre id="updateNotes" class="below"></pre><p class="muted">Downloads are staged under the local data directory, not executed. Unattended installation requires trusted publisher signing and recovery validation.</p>
+    </section>
+    <section class="panel below hidden" id="securityPanel"><div class="panel-head"><div><h2>Administration</h2><small>Passwords and scoped monitoring access</small></div><span class="badge ok">AUTHENTICATED</span></div>
+      <div class="field-row"><div class="field"><label for="accountRole">Account</label><select id="accountRole"><option value="viewer">Viewer</option><option value="admin">Administrator</option></select></div>
+      <div class="field"><label for="accountPassword">New password</label><input id="accountPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password"></div></div>
+      <div class="field"><label for="currentPassword">Current administrator password</label><input id="currentPassword" type="password" maxlength="256" autocomplete="current-password"></div>
+      <div class="toolbar"><button type="button" class="primary" id="saveAccount">Set password</button><button type="button" class="secondary" id="disableViewer">Disable viewer</button></div>
+      <div class="toolbar below"><button class="secondary" id="rotateMetrics">Generate monitoring token</button><small>Revokes existing Prometheus token. Copy the new token once.</small></div>
+      <div class="field hidden" id="metricsTokenField"><label for="metricsToken">Prometheus bearer token (shown once)</label><input id="metricsToken" readonly autocomplete="off"></div>
+      <p class="muted">Remote administration requires direct HTTPS and a trusted network. Follow PHASE-1.md to configure the certificate and scoped Windows Firewall rule. Login never authorizes the raw Beast ports.</p>
+    </section>
     <section class="panel below"><h2>Beast integration</h2><div id="integration"></div><p class="muted">Combined mode is for aircraft data. The two hardware sample clocks are not synchronized; configure MLAT on a single individual Beast port instead. All receiver-side ports are bound to loopback.</p></section>
   </div>
   <footer>DualSky · standalone from ReceptionLab <span>TPainter dump1090 · 2015-07-31 build</span></footer>
-</main></div><div id="toast" class="toast hidden"></div><script src="/app.js"></script>
+</main></div><div id="toast" class="toast hidden"></div><script src="/auth.js"></script><script src="/app.js"></script>
 </body></html>

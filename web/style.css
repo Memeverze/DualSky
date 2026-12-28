@@ -214,3 +214,13 @@ footer{color:#879fb3;font-size:11px;gap:8px}
   .legend{white-space:normal;flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+
+/* Local first-run/login gate; the dashboard is not rendered before auth. */
+.auth-gate { min-height:100vh;display:grid;place-items:center;padding:24px; }
+.auth-panel { width:min(100%,440px);padding:28px; }
+.auth-panel .brand { margin-bottom:22px; }
+.auth-panel h1 { margin:0 0 10px; }
+.auth-panel form { display:grid;gap:14px;margin-top:18px; }
+.auth-panel form button { margin-top:6px; }
+.auth-panel .notice { margin:16px 0 0; }
+.auth-gate.hidden,.auth-panel .hidden,.shell.hidden,.header-right .hidden,#nav button.hidden { display:none!important; }

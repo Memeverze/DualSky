@@ -20,6 +20,31 @@ try {
         & $py -m unittest discover -s tests -q
         if ($LASTEXITCODE -ne 0) { throw 'Installed application tests failed' }
     } finally { Pop-Location }
+    # Real SCM lifecycle using a virtual account, OFFLINE demo only.
+    $serviceData = Join-Path $target 'service-demo-data'
+    New-Item -ItemType Directory -Force $serviceData | Out-Null
+    Push-Location $target
+    try {
+        & $py -c "import sys;from admin_auth import Auth;Auth(sys.argv[1]).recover('fixture-password-not-used-on-live-systems')" $serviceData
+        if ($LASTEXITCODE -ne 0) { throw 'Could not prepare fixture admin' }
+        & (Join-Path $target 'Install-DualSkyService.ps1') -InstallDir $target -DataDir $serviceData -OfflineDemo -Start
+        $ok=$false
+        for ($i=0;$i -lt 60;$i++) {
+            try {
+                $health=Invoke-RestMethod 'http://127.0.0.1:8100/api/health' -TimeoutSec 2
+                if ($health.demo) { $ok=$true;break }
+            } catch {}
+            Start-Sleep -Seconds 1
+        }
+        if (!$ok) { throw 'Offline virtual-account Windows service did not become healthy' }
+        Stop-Service DualSky -ErrorAction Stop
+        (Get-Service DualSky).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(45))
+        Write-Host 'PASS: real Windows SCM start, offline child health, graceful stop.'
+    } finally {
+        if (Get-Service DualSky -ErrorAction SilentlyContinue) { & (Join-Path $target 'Remove-DualSkyService.ps1') }
+        if (Test-Path (Join-Path $serviceData 'service.log')) { Get-Content (Join-Path $serviceData 'service.log') -Tail 20 }
+        Pop-Location
+    }
     # Simulate existing config/data/registry in the install directory.
     $settings.decoder_exe = 'decoder/dump1090.exe'
     $settings.site.name = 'upgrade retained'

@@ -1,6 +1,6 @@
-# DualSky 1.4.3.1 Prototype — Windows installer
+# DualSky 1.4.4 Alpha 1 — Windows installer
 
-Download and run **DualSky-1.4.3.1-Prototype-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.4-Alpha.1-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -20,6 +20,15 @@ Port 30005 is combined ADS-B; 30035 is elected single-clock MLAT.
 Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
+
+## New in Alpha 1 (Phase 1)
+- First-run local administrator setup; authenticated WebUI and API, optional restricted viewer, password recovery, per-session CSRF protection, bounded authentication attempts, explicit session expiry.
+- Direct HTTPS LAN dashboard with certificate validation/configuration helper; remote HTTP and untrusted origins fail closed. The existing Beast listeners are unchanged.
+- Scoped revocable Prometheus bearer token. Existing unauthenticated scrapers need updating.
+- Optional restricted Windows service and process watchdog, graceful shutdown, bounded recovery, single data-directory owner, dashboard listener retry independent of RF.
+- Up to 30 pre-change configuration snapshots and offline validated recovery.
+- Official GitHub release checking with stable/prerelease selection and optional SHA-256-verified installer staging. **No unsigned unattended install or complete binary rollback yet.**
+- See PHASE-1.md for migration, service provisioning, TLS/certificate trust, and limitations. Service use on real USB hardware and live feeding still need validation.
 
 ## UI refresh in 1.4.3.1
 - Oxanium headings (500–700), Chakra Petch navigation and interface (400–600), IBM Plex Mono numeric telemetry (400–500).
