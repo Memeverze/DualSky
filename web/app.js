@@ -21,21 +21,35 @@ function statusBadge(id,text,tone='') {const el=$(id);el.textContent=text;el.cla
 
 const attr=x=>esc(x);
 let state=null,tab='overview',live=[],history=[],busy=false,toastTimer,historyAt=0,settingsReady=false,analyticsReady=false,coopReady=false,feederReady=false;
-const titles={overview:'Overview',coverage:'Range & coverage',aircraft:'Aircraft comparison',history:'History',capture:'Capture & forecast',cooperation:'Cooperative RF',rfLab:'RF laboratory',feeder:'ADSB.im add-on',diagnostics:'Diagnostics',settings:'Configuration'};
+const titles={overview:'Overview',coverage:'Range & coverage',spatial:'Spatial intelligence',recorder:'Flight recorder',aircraft:'Aircraft comparison',history:'History',capture:'Capture & forecast',cooperation:'Cooperative RF',rfLab:'RF laboratory',feeder:'ADSB.im add-on',diagnostics:'Diagnostics',settings:'Configuration'};
 function toast(msg,error=false){$('toast').textContent=msg;$('toast').classList.toggle('error',error);$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),4500)}
 async function api(path,data){const opts=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-DualSky-Token':state?.control_token||''},body:JSON.stringify(data)};const resp=await fetch(path,opts);const json=await resp.json();if(!resp.ok)throw Error(json.error||resp.statusText);return json}
 async function action(path,data,message){try{await api(path,data);toast(message);await refresh()}catch(e){toast(e.message,true)}}
-function selectTab(t){if(!window.dualskyAuth.allowedTab(t))return;tab=t;document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==t));document.querySelectorAll('#nav button').forEach(v=>v.classList.toggle('active',v.dataset.tab===t));$('pageTitle').textContent=titles[t];if(t==='settings')settingsReady=false;if(t==='capture')analyticsReady=false;if(t==='cooperation')coopReady=false;if(t==='feeder')feederReady=false;if(t==='history'){historyAt=0;loadHistory()}if(t==='diagnostics')loadLog();render()}
+function selectTab(t){if(!window.dualskyAuth.allowedTab(t))return;tab=t;document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==t));document.querySelectorAll('#nav button').forEach(v=>v.classList.toggle('active',v.dataset.tab===t));$('pageTitle').textContent=titles[t];if(t==='settings'){settingsReady=false;window.dualskyAuth.refreshSecurity()}if(t==='capture')analyticsReady=false;if(t==='cooperation')coopReady=false;if(t==='feeder')feederReady=false;if(t==='history'){historyAt=0;loadHistory()}if(t==='diagnostics')loadLog();if(t==='spatial'){spatialReady=false;spatialAt=0}if(t==='recorder'){recorderReady=false;recorderAt=0}render()}
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>selectTab(b.dataset.tab));
 function compact(s){return {ts:s.ts,rx:s.receivers.map(r=>({rate:r.rate,aircraft:r.aircraft,p95_nm:r.p95_nm,signal:r.signal,noise:r.noise})),union:s.comparison.union,output_rate:s.merge.rate}}
 async function refresh(){if(busy)return;busy=true;try{if(!await window.dualskyAuth.refresh())return;state=await api('/api/state');live.push(compact(state));if(live.length>450)live.shift();$('linkDot').className='dot good';$('linkStatus').textContent='API online';$('live').innerHTML='<span class="dot"></span>Live';render();if(tab==='history'&&Date.now()-historyAt>30000)loadHistory()}catch(e){$('linkDot').className='dot bad';$('linkStatus').textContent='API disconnected';$('live').innerHTML='<span class="dot bad"></span>Disconnected';}finally{busy=false}}
 function render(){if(!state)return;if(tab==='cooperation')renderCooperation();if(tab==='rfLab')renderRF();if(tab==='feeder')renderFeeder();const s=state;$('siteName').textContent=s.site.name.toUpperCase();$('clock').textContent=when(s.ts);$('uptime').textContent='Uptime '+duration(s.uptime);$('demoTag').classList.toggle('hidden',!s.demo);$('version').textContent='v'+s.version;$('sideOutputs').innerHTML=s.outputs.map(o=>'<div class="side-stream"><span>'+esc(o.name)+'</span><strong>'+o.port+(s.demo?' · demo':o.port?' · '+o.clients.length:' · off')+'</strong></div>').join('');
-let alerts=[];if(s.demo)alerts.push('Offline demonstration: simulated reception only. No SDRs or Beast listener are active.');else {if(s.site.latitude==null&&s.can_control)alerts.push('Station coordinates are not set. <a id="setupLink">Configure latitude and longitude</a> to enable range and coverage.');for(const r of s.receivers){if(['unbound','missing','ambiguous','mismatch','discovery_error'].includes(r.state))alerts.push(esc(r.name)+': '+esc(r.identity_error||r.error||'Pair the SDR in Configuration.')+' <a data-open-settings>Configure SDR identity</a>');else if(r.state==='retrying')alerts.push(esc(r.name)+': '+esc(r.error));else if(r.state==='silent')alerts.push(esc(r.name)+': Beast connection is idle. Check the SDR, antenna, and decoder log.');}if(s.capture?.error)alerts.push('Capture: '+esc(s.capture.error));if(s.capture?.dropped)alerts.push('Capture dropped '+fmt(s.capture.dropped)+' records; full history is incomplete.');if(s.merge.overload)alerts.push('Merge input overflow: '+fmt(s.merge.overload)+' frames could not enter the merge queue. Individual feeds remain independent.');}
+let alerts=[];if(s.role==='viewer'){}else if(s.demo)alerts.push('Offline demonstration: simulated reception only. No SDRs or Beast listener are active.');else {if(s.site.latitude==null&&s.can_control)alerts.push('Station coordinates are not set. <a id="setupLink">Configure latitude and longitude</a> to enable range and coverage.');for(const r of s.receivers){if(['unbound','missing','ambiguous','mismatch','discovery_error'].includes(r.state))alerts.push(esc(r.name)+': '+esc(r.identity_error||r.error||'Pair the SDR in Configuration.')+' <a data-open-settings>Configure SDR identity</a>');else if(r.state==='retrying')alerts.push(esc(r.name)+': '+esc(r.error));else if(r.state==='silent')alerts.push(esc(r.name)+': Beast connection is idle. Check the SDR, antenna, and decoder log.');}if(s.capture?.error)alerts.push('Capture: '+esc(s.capture.error));if(s.capture?.dropped)alerts.push('Capture dropped '+fmt(s.capture.dropped)+' records; full history is incomplete.');if(s.merge.overload)alerts.push('Merge input overflow: '+fmt(s.merge.overload)+' frames could not enter the merge queue. Individual feeds remain independent.');}
 $('alerts').innerHTML=alerts.map(a=>'<div class="notice">'+a+'</div>').join('');if($('setupLink'))$('setupLink').onclick=()=>selectTab('settings');document.querySelectorAll('[data-open-settings]').forEach(a=>a.onclick=()=>selectTab('settings'));
-if(tab==='overview')overview();if(tab==='coverage')coverage();if(tab==='aircraft')aircraft();if(tab==='history')drawHistory();if(tab==='capture')renderAnalytics();if(tab==='diagnostics')diagnostics();if(tab==='settings'){if(!settingsReady)settings();else updateDeviceSelectors();renderUpdates()}
+if(tab==='spatial')renderSpatial();if(tab==='recorder')renderRecorder();if(tab==='overview')overview();if(tab==='coverage')coverage();if(tab==='aircraft')aircraft();if(tab==='history')drawHistory();if(tab==='capture')renderAnalytics();if(tab==='diagnostics')diagnostics();if(tab==='settings'){if(!settingsReady)settings();else updateDeviceSelectors();renderUpdates()}
 }
 function metric(label,value,unit,info,accent='neutral'){return '<div class="metric accent-'+accent+'"><label>'+esc(label)+'</label><strong>'+esc(value)+(unit?' <span class="unit">'+esc(unit)+'</span>':'')+'</strong><small>'+esc(info)+'</small></div>'}
+function viewerOverview(){
+ const s=state,c=s.comparison,m=s.merge;
+ $('receiverSubtitle').textContent='Coarse aggregate telemetry · no station or aircraft identifiers';
+ $('feedPanel').classList.add('hidden');
+ $('summary').innerHTML=metric('Aircraft observed',fmt(c.union),'','Current aggregate','merged')+metric('Combined throughput',fmt(m.rate),'frames/s','Rounded rate','merged')+metric('Diversity uplift',fmt(c.gain_over_best),'','Compared with best receiver','range')+metric('Duplicates removed',fmt(m.duplicates),'','Rounded session total');
+ $('receiverCards').innerHTML=s.receivers.map((x,i)=>'<section class="panel receiver" style="--accent:'+colors[i]+'"><div class="rx-heading"><h2>'+esc(x.name)+'</h2>'+badge(x.state)+'</div><div class="rx-stats"><div><label>Aircraft</label><strong>'+fmt(x.aircraft)+'</strong></div><div><label>Frames/s</label><strong>'+fmt(x.rate)+'</strong></div><div><label>P95 range (nm)</label><strong>'+fmt(x.p95_nm)+'</strong></div></div><div class="rx-detail">'+kv('Signal',fmt(x.signal)+' dBFS')+kv('Noise',fmt(x.noise)+' dBFS')+'</div></section>').join('');
+ const total=c.union||1,seg=[c.only[0]||0,c.shared||0,c.only[1]||0];
+ $('overlap').innerHTML='<div class="overlap-total">'+fmt(c.union)+' <span class="muted">aircraft</span></div><div class="overlap-bar">'+seg.map((n,i)=>'<div class="segment '+['a','c','b'][i]+'" style="width:'+100*n/total+'%"></div>').join('')+'</div><div class="overlap-legend">'+seg.map((n,i)=>'<div><strong class="'+['a','c','b'][i]+'-text">'+fmt(n)+'</strong><span>'+['RX1 only','Both','RX2 only'][i]+'</span></div>').join('')+'</div>';
+ $('comparisonFacts').innerHTML=kv('Viewer access','Read-only','muted');
+ drawChart('liveChart',live,[{f:p=>p.rx[0]?.rate,c:colors[0]},{f:p=>p.rx[1]?.rate,c:colors[1]},{f:p=>p.output_rate,c:colors[2]}],{zero:true});
+}
 function overview(){
+if(state.role==='viewer'){viewerOverview();return}
+$('feedPanel').classList.remove('hidden');
+$('receiverSubtitle').textContent='Independent decoder processes · shared antenna location';
 const s=state,r=s.receivers,c=s.comparison,m=s.merge,peak=Math.max(...r.map(x=>x.peak_nm??0));
 $('summary').innerHTML=metric('Unique aircraft',fmt(c.union),'','+'+fmt(c.gain_over_best)+' vs best single SDR','merged')+metric('Combined throughput',fmt(m.rate),'frames/s',fmt(m.frames)+' frames forwarded','merged')+metric('Session peak range',peak?fmt(peak,1):'—','nm',s.site.latitude==null?'Set station coordinates':'Observed valid positions','range')+metric('Duplicate copies removed',fmt(m.duplicates),'',m.mode==='union'?'Cross-receiver matching':'Single-source output mode');
 $('receiverCards').innerHTML=r.map((x,i)=>'<section class="panel receiver" style="--accent:'+colors[i]+'"><div class="rx-heading"><div><div class="receiver-label">RX'+(i+1)+' / '+(x.device_index==null?'NOT MAPPED':'USB INDEX '+x.device_index)+'</div><h2>'+esc(x.name)+'</h2><small>Gain '+fmt(x.gain,1)+' dB · PPM '+x.ppm+'</small></div>'+badge(x.state)+'</div><div class="rx-stats"><div><label>Aircraft</label><strong>'+fmt(x.aircraft)+'</strong></div><div><label>Frames/s</label><strong>'+fmt(x.rate)+'</strong></div><div><label>Peak range (nm)</label><strong>'+fmt(x.peak_nm,1)+'</strong></div></div><div class="rx-detail">'+kv('Current maximum',fmt(x.max_live_nm,1)+' nm','info')+kv('P95 current range',fmt(x.p95_nm,1)+' nm','info')+kv('Signal / noise',fmt(x.signal,1)+' / '+fmt(x.noise,1)+' dBFS')+kv('Signal − noise',x.signal!=null&&x.noise!=null?fmt(x.signal-x.noise,1)+' dB':'—','info')+kv('Selected for output',fmt(x.selected),peerTone(i))+kv('Session aircraft',fmt(x.session_unique))+'</div><div class="rx-actions"><button class="secondary" data-rx="'+i+'" data-action="start" '+(!s.can_control||s.rf_lab?.trial?.active||x.desired?'disabled':'')+'>Start</button><button class="secondary" data-rx="'+i+'" data-action="stop" '+(!s.can_control||s.rf_lab?.trial?.active||!x.desired?'disabled':'')+'>Stop</button><button class="secondary" data-rx="'+i+'" data-action="restart" '+(!s.can_control||s.rf_lab?.trial?.active?'disabled':'')+'>Restart</button><span class="muted" style="margin-left:auto">'+(x.uptime==null?'—':duration(x.uptime))+'</span></div></section>').join('');
@@ -184,7 +198,7 @@ function renderCooperation(){
  const a=c.candidates||[{},{}],d=c.decoders||[],study=c.gain_study||{};
  $('coopOwners').innerHTML=pairKV('RX1 / RX2 ownership',(c.ownership||[]).map(v=>fmt(v)))+kv('Total handoffs',fmt(c.handoffs||0),'research')+pairKV('Fresh verified ICAOs',(c.verified_cache||[]).map(v=>fmt(v)));
  $('coopHandoffs').innerHTML=(c.recent_handoffs||[]).map(x=>'<tr><td>'+esc(x.hex)+'</td><td class="tone-'+peerTone(x.from)+'">RX'+(x.from+1)+'</td><td class="tone-'+peerTone(x.to)+'">RX'+(x.to+1)+'</td><td class="handoff-reason">'+esc(x.reason)+'</td></tr>').join('')||'<tr><td colspan="4" class="muted">No handoffs yet.</td></tr>';
- $('coopCandidates').innerHTML=pairKV('RX1 / RX2 received',a.map(x=>fmt(x.received||0)))+pairKV('Rejected candidates',a.map(x=>fmt(x.rejected||0)))+pairKV('Peer-cache validation candidates',a.map(x=>fmt(x.peer_cache_candidates||0)))+kv('Fresh network shadow hints',fmt(c.network_hints||0))+pairKV('Network AP plausibility candidates',a.map(x=>fmt(x.network_ap_matches||0)))+pairKV('Network single-bit shadow hypotheses',a.map(x=>fmt(x.network_one_bit_hypotheses||0)))+pairKV('Ambiguous network hypotheses',a.map(x=>fmt(x.network_ambiguous_hypotheses||0)))+kv('CRC-consistent shadow hypotheses',fmt(c.shadow_recovered||0),'research')+pairKV('Soft-bit candidates',a.map(x=>fmt(x.softbit_candidates||0)))+kv('Soft-bit shadow hypotheses',fmt(c.soft_recovered||0),'research')+kv('Ambiguous pairs',fmt(c.ambiguous||0),c.ambiguous>0?'warn':'muted')+kv('Candidate journal',c.journal?.enabled?fmt(c.journal.written)+' records':'Off',c.journal?.enabled?'info':'muted')+kv('Journal drops',fmt(c.journal?.dropped||0),c.journal?.enabled?faultTone(c.journal.dropped,'bad'):'muted');
+ $('coopCandidates').innerHTML=pairKV('RX1 / RX2 received',a.map(x=>fmt(x.received||0)))+pairKV('Rejected candidates',a.map(x=>fmt(x.rejected||0)))+pairKV('Peer-cache validation candidates',a.map(x=>fmt(x.peer_cache_candidates||0)))+kv('Fresh network shadow hints',fmt(c.network_hints||0))+pairKV('Network AP plausibility candidates',a.map(x=>fmt(x.network_ap_matches||0)))+pairKV('Network single-bit shadow hypotheses',a.map(x=>fmt(x.network_one_bit_hypotheses||0)))+pairKV('Ambiguous network hypotheses',a.map(x=>fmt(x.network_ambiguous_hypotheses||0)))+pairKV('Unique sampled hypotheses evaluated',a.map(x=>fmt(x.network_evaluated||0)))+pairKV('Clean peer payload corroboration',a.map(x=>fmt(x.network_clean_corroborated||0)))+pairKV('One-bit corroborated',a.map(x=>fmt(x.network_one_bit_clean_corroborated||0)))+pairKV('Expired unmatched (inconclusive)',a.map(x=>fmt(x.network_unmatched_expired||0)))+pairKV('Evidence pending',c.network_evidence?.pending?.map(v=>fmt(v))||['—','—'])+pairKV('Evidence interrupted / overflow',a.map(x=>fmt((x.network_interrupted||0)+(x.network_overflow||0))))+kv('CRC-consistent shadow hypotheses',fmt(c.shadow_recovered||0),'research')+pairKV('Soft-bit candidates',a.map(x=>fmt(x.softbit_candidates||0)))+kv('Soft-bit shadow hypotheses',fmt(c.soft_recovered||0),'research')+kv('Ambiguous pairs',fmt(c.ambiguous||0),c.ambiguous>0?'warn':'muted')+kv('Candidate journal',c.journal?.enabled?fmt(c.journal.written)+' records':'Off',c.journal?.enabled?'info':'muted')+kv('Journal drops',fmt(c.journal?.dropped||0),c.journal?.enabled?faultTone(c.journal.dropped,'bad'):'muted');
  $('coopHypotheses').innerHTML=(c.hypotheses||[]).map(x=>'<tr><td>'+esc(new Date(x.ts*1000).toISOString())+'</td><td><code>'+esc(x.hex)+'</code><br><small>'+esc(x.classification)+'</small></td></tr>').join('')||'<tr><td colspan="2" class="muted">No qualified hypotheses.</td></tr>';
  $('coopDecoders').innerHTML=d.map((x,i)=>'<div><h3>RX'+(i+1)+' · '+(x.available?'DualSky1090':'Stock / unavailable')+'</h3>'+kv('Runtime gain',x.status?fmt(x.status.gain_db,1)+' dB':'—')+kv('Runtime phase',x.status?x.status.phase_enhance?'On':'Off':'—')+kv('Runtime range limit',x.status?fmt(x.status.range_nm)+' nm':'—')+kv('Sampling limited',fmt(x.status?.limited||0),'muted')+kv('Packet sequence gaps',fmt(x.sequence_gaps||0),x.available?faultTone(x.sequence_gaps||0):'muted')+kv('Tuning exclusion',fmt(c.tuning_exclusion_s?.[i]||0,1)+' s')+kv('Last trial',esc(c.last_tune?.[i]?.state||'None'))+kv('Native peer ICAO cache',x.peer_cache?fmt(x.peer_cache.cached)+' entries · '+fmt(x.peer_cache.hits)+' shadow hits':'Off / unavailable',x.peer_cache?'research':'muted')+'</div>').join('');
  $('gainStudy').innerHTML=kv('Status',esc(study.status||'Waiting'))+kv('Gain pair',study.gains_db?.join(' / ')||'—');
@@ -276,6 +290,109 @@ function renderUpdates(){
 $('saveUpdateSettings').onclick=async()=>{await action('/api/updates/settings',{channel:$('updateChannel').value,enabled:$('updateEnabled').checked,auto_download:$('updateAutoDownload').checked},'Update settings saved');updateReady=false};
 $('checkUpdates').onclick=()=>action('/api/updates/check',{},'Update check queued');
 $('stageUpdate').onclick=()=>action('/api/updates/download',{},'Verified download queued; not executed');
+let spatialReady=false,spatialAt=0,spatialBusy=false,spatialResult=null,spatialError='';
+let recorderReady=false,recorderAt=0,recorderBusy=false,recorderResult=null;
+const spatialCanvasIds=['spatialRx1','spatialRx2','spatialCombined','spatialReference'];
+const spatialHoverIds=['spatialHover1','spatialHover2','spatialHover3','spatialHover4'];
+const spatialModes={count:['rx1','rx2'],exclusive:['only1','only2'],direct:['direct1','direct2'],rssi:['rssi1','rssi2'],snr:['snr1','snr2']};
+const spatialNames={count:'Observed aircraft samples',exclusive:'Exclusive samples',direct:'Same-cell own position',rssi:'Mean RSSI (dBFS)',snr:'Signal − window noise (dB)'};
+function spatialKey(i){return i<2?spatialModes[$('spatialMetric').value][i]:i===2?$('spatialUnion').value:$('spatialRef').value}
+function renderSpatial(){
+ if(!state?.config?.spatial)return;
+ const cfg=state.config.spatial;
+ if(!spatialReady){
+   spatialReady=true;$('spatialEnabled').checked=cfg.enabled;$('spatialDays').value=cfg.days;$('spatialCap').value=cfg.max_mib;
+   $('spatialSave').disabled=!state.can_control;
+   const select=$('spatialHours');for(const opt of select.options)opt.disabled=+opt.value>cfg.days*24;
+   if(+select.value>cfg.days*24)select.value='24';
+   const link=$('openTarHeat');link.classList.add('hidden');
+   try{const u=new URL(state.config.enrichment.url);if(['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.pathname.endsWith('/data/aircraft.json')){
+      u.pathname=u.pathname.slice(0,-'data/aircraft.json'.length);u.search='?heatmap=200000&heatDuration=24&realHeat';u.hash='';link.href=u.href;link.classList.remove('hidden');
+   }}catch(_){}
+ }
+ const q=state.spatial||{};
+ $('spatialStatus').innerHTML=kv('Collection',q.enabled?'Enabled':'Disabled')+kv('Recorded this session',fmt(q.recorded_session))+kv('Dropped spatial samples',fmt(q.dropped_session),faultTone(q.dropped_session))+kv('Writer status',q.error||'Ready',q.error?'warn':'good');
+ if(Date.now()-spatialAt>30000)loadSpatial();
+ if(spatialResult)drawSpatial();
+ else $('spatialSummary').innerHTML=metric('Spatial history',spatialError?'Unavailable':'Waiting','','Collecting snapshots');
+}
+async function loadSpatial(){
+ if(spatialBusy||!state)return;
+ spatialBusy=true;spatialAt=Date.now();
+ try{
+   const q=new URLSearchParams({hours:$('spatialHours').value,alt:$('spatialAlt').value,source:$('spatialSource').value,phase:$('spatialPhase').value});
+   const result=await api('/api/spatial?'+q.toString());
+   if(spatialAt===0){spatialResult=null;return}
+   spatialResult=result;spatialError='';
+   if(tab==='spatial')drawSpatial();
+ }catch(e){spatialResult=null;spatialError=e.message;if(tab==='spatial')$('spatialSummary').innerHTML=metric('Spatial history','Unavailable','',e.message)}
+ finally{spatialBusy=false}
+}
+function drawSpatial(){
+ const r=spatialResult;if(!r)return;
+ $('spatialSummary').innerHTML=metric('Positioned samples',fmt(r.mapped),'','All live sources · selected window','merged')+
+ metric('Unpositioned samples',fmt(Math.max(0,r.observed-r.mapped)),'','Not assumed missed traffic')+
+ metric('Observed snapshots',fmt(r.samples),'',fmt(r.expected_samples)+' possible (UTC-hour aligned)','range')+
+ metric('Reference snapshots',fmt(r.reference_live_samples)+' / '+fmt(r.history_samples),'','Live with positions / imported');
+ $('spatialLabel1').textContent=spatialNames[$('spatialMetric').value];$('spatialLabel2').textContent=spatialNames[$('spatialMetric').value];
+ for(let i=0;i<4;i++)drawSpatialCanvas(i,r);
+ $('spatialCells').innerHTML=r.rows.slice().sort((a,b)=>Math.max(b.union,b.reference_live,b.reference_history)-Math.max(a.union,a.reference_live,a.reference_history)).slice(0,14).map(c=>'<tr><td>'+esc(sectors[c.sector])+'</td><td>'+c.ring*10+'–'+(c.ring+1)*10+'</td>'+['rx1','rx2','both','direct1','direct2','reference_live','reference_history'].map(k=>'<td>'+fmt(c[k])+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="9" class="muted">No samples for these filters.</td></tr>';
+}
+function drawSpatialCanvas(i,r){
+ const cv=canvas(spatialCanvasIds[i]);if(!cv)return;
+ const {ctx,w,h}=cv,cx=w/2,cy=h/2-4,rad=Math.max(10,Math.min(w,h)/2-29),max=+$('spatialRange').value,key=spatialKey(i),db=/^(rssi|snr)/.test(key);
+ const palette=[[72,210,229],[255,186,115],[162,152,255],[105,192,165]][i];
+ const cells=r.rows.filter(c=>(c.ring+1)*10<=max);
+ // Shared scale across the two receiver plots, not independent visual normalization.
+ const scaleKeys=i<2&&!db?spatialModes[$('spatialMetric').value]:[key];
+ const top=Math.max(1,...cells.flatMap(c=>scaleKeys.map(k=>c[k]||0)));
+ const data=new Map(cells.map(c=>[c.sector+':'+c.ring,c]));
+ const arc=(sector,ring)=>{const a=(sector*22.5-11.25-90)*Math.PI/180,b=a+Math.PI/8,inner=ring*10/max*rad,outer=(ring+1)*10/max*rad;ctx.beginPath();ctx.arc(cx,cy,outer,a,b);if(inner>0)ctx.arc(cx,cy,inner,b,a,true);else ctx.lineTo(cx,cy);ctx.closePath()};
+ ctx.fillStyle='#0c1723';ctx.beginPath();ctx.arc(cx,cy,rad,0,2*Math.PI);ctx.fill();
+ for(const c of cells){
+   const val=c[key];if(val==null||(!db&&val<=0))continue;
+   const n=db?(key.startsWith('rssi')?Math.max(0,Math.min(1,(val+45)/45)):Math.max(0,Math.min(1,(val+5)/40))):Math.log1p(val)/Math.log1p(top);
+   arc(c.sector,c.ring);ctx.fillStyle='rgba('+palette.join(',')+','+(0.14+n*0.82)+')';ctx.fill();
+ }
+ ctx.strokeStyle='#354b5d';ctx.lineWidth=.7;ctx.font='11px "IBM Plex Mono", monospace';ctx.textAlign='center';ctx.fillStyle='#9aafc0';
+ for(let j=1;j<=4;j++){let v=rad*j/4;ctx.beginPath();ctx.arc(cx,cy,v,0,2*Math.PI);ctx.stroke();ctx.fillText(fmt(max*j/4),cx+15,cy-v+11)}
+ for(let j=0;j<16;j++){const a=j*Math.PI/8-Math.PI/2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a+Math.PI/16)*rad,cy+Math.sin(a+Math.PI/16)*rad);ctx.stroke();if(j%2===0)ctx.fillText(sectors[j],cx+Math.cos(a)*(rad+14),cy+Math.sin(a)*(rad+14)+4)}
+ ctx.fillStyle='#e4edf6';ctx.beginPath();ctx.arc(cx,cy,2.5,0,2*Math.PI);ctx.fill();
+ ctx.fillStyle='#91a5b7';ctx.fillText(!cells.some(c=>c[key]!=null&&(db||c[key]>0))?'No matching samples':db?(key.startsWith('rssi')?'Scale −45 to 0 dBFS':'Scale −5 to 35 dB'):'Log color scale · max '+fmt(top),w/2,h-3);
+ const el=$(spatialCanvasIds[i]);el.onclick=e=>{const p=el.getBoundingClientRect(),x=e.clientX-p.left-cx,y=e.clientY-p.top-cy,d=Math.hypot(x,y)/rad*max;if(d>=max)return;
+   const sector=Math.floor(((Math.atan2(x,-y)*180/Math.PI+360+11.25)%360)/22.5),ring=Math.floor(d/10),c=data.get(sector+':'+ring);
+   $(spatialHoverIds[i]).textContent=sectors[sector]+' · '+ring*10+'–'+(ring+1)*10+' NM · '+(c?fmt(c[key],db?1:0)+' '+(db?'dB':'samples')+' · RX1 '+fmt(c.rx1)+' / RX2 '+fmt(c.rx2)+' · overlap '+fmt(c.both):'No matching samples');
+ };
+}
+for(const id of ['spatialHours','spatialAlt','spatialSource','spatialPhase'])$(id).onchange=()=>{spatialAt=0;spatialResult=null;loadSpatial()};
+for(const id of ['spatialRange','spatialMetric','spatialUnion','spatialRef'])$(id).onchange=()=>drawSpatial();
+$('spatialRefresh').onclick=()=>loadSpatial();
+$('spatialSave').onclick=async()=>{try{await api('/api/settings',{spatial:{enabled:$('spatialEnabled').checked,days:+$('spatialDays').value,max_mib:+$('spatialCap').value}});spatialReady=false;spatialAt=0;await refresh();toast('Spatial settings saved')}catch(e){toast(e.message,true)}};
+
+function renderRecorder(){
+ if(!state?.config?.flight_recorder)return;
+ if(!recorderReady){recorderReady=true;$('recorderEnabled').checked=state.config.flight_recorder.enabled;$('recorderSave').disabled=!state.can_control}
+ if(Date.now()-recorderAt>10000)loadRecorder();
+ if(recorderResult)drawRecorder();
+}
+async function loadRecorder(){
+ if(recorderBusy)return;recorderBusy=true;recorderAt=Date.now();
+ try{recorderResult=await api('/api/flight-recorder');if(tab==='recorder')drawRecorder()}catch(e){$('recorderSummary').innerHTML=metric('Recorder','Unavailable','',e.message)}finally{recorderBusy=false}
+}
+function drawRecorder(){
+ const r=recorderResult;if(!r)return;
+ $('recorderSummary').innerHTML=metric('Status',r.active?'Collecting':r.enabled?'Armed':'Disabled','',r.error||'Aggregate telemetry only','merged')+
+ metric('Saved incidents',fmt(r.incidents.length),'','Bounded local retention')+metric('Dropped incidents',fmt(r.dropped),'','Writer queue or storage errors')+
+ metric('Window',fmt(r.pre_seconds/60)+' + '+fmt(r.post_seconds/60),'min','Pre-trigger / post-trigger');
+ $('recorderTrigger').disabled=!state.can_control||!r.enabled||!!r.active;
+ $('recorderIncidents').innerHTML=(r.active?'<div class="notice">Collecting: '+esc(r.active.triggers.join(' · '))+'</div>':'')+
+ r.incidents.map(x=>'<div class="incident-row"><div><strong>'+esc(x.triggers.join(' · '))+'</strong><small>'+esc(new Date(x.trigger_ts*1000).toLocaleString())+' · '+fmt(x.samples)+' samples · '+(x.complete?'complete':'partial')+'</small></div><a class="secondary" href="/api/flight-recorder/incident?id='+encodeURIComponent(x.id)+'">JSON</a></div>').join('')+(r.incidents.length?'':'<p class="muted">No sealed incident windows yet.</p>');
+ $('recorderTimeline').innerHTML=r.timeline.slice(0,50).map(x=>'<div class="kv"><span>'+esc(new Date(x.ts*1000).toLocaleTimeString())+'</span><strong>'+esc(x.event)+'</strong></div>').join('')||'<p class="muted">Waiting for operational transitions.</p>';
+}
+$('recorderRefresh').onclick=loadRecorder;
+$('recorderTrigger').onclick=async()=>{try{await api('/api/flight-recorder/trigger',{});await loadRecorder();toast('Incident window started')}catch(e){toast(e.message,true)}};
+$('recorderSave').onclick=async()=>{try{await api('/api/settings',{flight_recorder:{enabled:$('recorderEnabled').checked}});recorderReady=false;recorderAt=0;await refresh();toast('Recorder settings saved')}catch(e){toast(e.message,true)}};
+
 window.addEventListener('resize',()=>{if(state)render()});
 if(document.fonts)document.fonts.ready.then(()=>{if(state)render()});
 refresh();setInterval(refresh,2000);

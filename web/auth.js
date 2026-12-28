@@ -2,7 +2,7 @@
 window.dualskyAuth=(()=>{
  const el=id=>document.getElementById(id),gate=el('authGate'),shell=el('dashboardShell');
  let status=null,submitting=false,lastRole=null;
- const viewerTabs=new Set(['overview','coverage','aircraft','history']);
+ const viewerTabs=new Set(['overview','history']);
  function allowedTab(tab){return status?.role!=='viewer'||viewerTabs.has(tab)}
  function error(message){el('authError').textContent=message||'';el('authError').classList.toggle('hidden',!message)}
  async function request(path,body,csrf){
@@ -23,7 +23,7 @@ window.dualskyAuth=(()=>{
        lastRole=role;
        gate.classList.add('hidden');shell.classList.remove('hidden');
        el('signOut').classList.toggle('hidden',role==='demo');
-       el('signOut').textContent=role==='viewer'?'Viewer · Sign out':'Admin · Sign out';
+       el('signOut').textContent=role==='viewer'?(status.guest?'Guest · Sign out':'Viewer · Sign out'):'Admin · Sign out';
        el('securityPanel').classList.toggle('hidden',role!=='admin');
        document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('hidden',!allowedTab(b.dataset.tab)));
        document.querySelectorAll('a[href="/api/aircraft.csv"],#historyCsv').forEach(a=>a.classList.toggle('hidden',role==='viewer'));
@@ -40,6 +40,7 @@ window.dualskyAuth=(()=>{
      el('authPassword').autocomplete=setup?'new-password':'current-password';
      el('authForm').classList.toggle('hidden',!status.transport_ok||!!status.error);
      el('authSubmit').textContent=setup?'Create administrator':'Sign in';
+     el('guestLogin').classList.toggle('hidden',setup||!status.guest_enabled||!status.transport_ok||!!status.error);
      return false;
    }catch(e){if(!lastRole){error(e.message)}return false}
  }
@@ -57,6 +58,7 @@ window.dualskyAuth=(()=>{
      location.reload();
    }catch(e){error(e.message)}finally{submitting=false;el('authSubmit').disabled=false}
  });
+ el('guestLogin').onclick=async()=>{try{if(submitting)return;submitting=true;error('');await request('/api/auth/guest',{});location.reload()}catch(e){error(e.message)}finally{submitting=false}};
  el('signOut').onclick=async()=>{try{await request('/api/auth/logout',{},status?.csrf);location.reload()}catch(e){window.alert(e.message)}};
  async function account(disable=false){
    try{
@@ -70,5 +72,32 @@ window.dualskyAuth=(()=>{
  el('saveAccount').onclick=()=>account();
  el('disableViewer').onclick=()=>account(true);
  el('rotateMetrics').onclick=async()=>{try{if(!confirm('Revoke the previous monitoring token and issue a new one?'))return;const data=await request('/api/auth/metrics',{},status?.csrf);el('metricsToken').value=data.token;el('metricsTokenField').classList.remove('hidden');el('metricsToken').select()}catch(e){window.alert(e.message)}};
- return {refresh,allowedTab};
+ async function refreshSecurity(fill=true){
+   if(status?.role!=='admin')return;
+   try{
+     const res=await fetch('/api/auth/sessions',{cache:'no-store'}),data=await res.json();
+     if(!res.ok)throw Error(data.error||'Session list unavailable');
+     if(fill){el('guestEnabled').checked=data.guest_enabled;el('trustedNetworks').value=data.trusted_networks.join('\n')}
+     const list=el('sessionRows');list.replaceChildren();
+     for(const s of data.sessions){
+       const row=document.createElement('div');row.className='session-row';
+       const label=document.createElement('span');label.textContent=(s.guest?'Guest':s.role==='admin'?'Administrator':'Viewer')+(s.current?' · this session':'')+' · idle '+s.idle_seconds+' s';
+       const button=document.createElement('button');button.className='secondary';button.type='button';button.textContent='Revoke';button.disabled=s.current;
+       button.onclick=()=>changeSecurity('/api/auth/revoke',{id:s.id},'Revoke this session?');
+       row.append(label,button);list.append(row);
+     }
+   }catch(e){el('sessionRows').textContent=e.message}
+ }
+ async function changeSecurity(path,body,message){
+   if(!confirm(message))return;
+   try{
+     await request(path,{...body,current_password:el('currentPassword').value},status?.csrf);
+     el('currentPassword').value='';await refreshSecurity(true);
+   }catch(e){window.alert(e.message)}
+ }
+ el('saveGuest').onclick=()=>changeSecurity('/api/auth/guest-settings',{enabled:el('guestEnabled').checked},'Change passwordless viewer access?');
+ el('saveNetworks').onclick=()=>changeSecurity('/api/auth/networks',{trusted_networks:el('trustedNetworks').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)},'Apply trusted networks? This browser may be disconnected if its address is excluded. Local recovery remains possible.');
+ el('refreshSessions').onclick=()=>refreshSecurity(false);
+ el('revokeOthers').onclick=()=>changeSecurity('/api/auth/revoke',{id:'others'},'Sign out every other session?');
+ return {refresh,allowedTab,refreshSecurity};
 })();

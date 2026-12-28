@@ -73,6 +73,16 @@ def exposition(s):
         for i,v in enumerate(r['conditional_detection_ratio']):g('conditional_detection_ratio','Conditional detection among observed union payload events, not total RF detection.',v,receiver=f'RX{i+1}')
     for i,rows in enumerate(s.get('cooperative',{}).get('candidates',[])[:2]):
         for k in ('received','accepted','rejected','softbit_candidates','peer_cache_candidates'):c('cooperative_candidates_'+k,'Diagnostic candidate '+k.replace('_',' ')+'.',rows.get(k),receiver=f'RX{i+1}')
+        for k in ('network_evaluated','network_clean_corroborated','network_unmatched_expired','network_overflow','network_interrupted','network_one_bit_evaluated','network_one_bit_clean_corroborated'):
+            c('shadow_'+k,'Shadow evidence '+k.replace('_',' ')+', never transmitted.',rows.get(k),receiver=f'RX{i+1}')
+    spatial=s.get('spatial',{})
+    g('spatial_enabled','Spatial recording enabled.',spatial.get('enabled'))
+    g('spatial_queue','Queued spatial snapshots.',spatial.get('queued'))
+    for k in ('recorded_session','dropped_session'):c('spatial_'+k.removesuffix('_session'),'Spatial snapshots '+k+'.',spatial.get(k))
+    recorder=s.get('flight_recorder',{})
+    g('flight_recorder_enabled','Aggregate flight recorder enabled.',recorder.get('enabled'))
+    g('flight_recorder_active','Incident window collecting.',recorder.get('active'))
+    for k in ('saved_session','dropped_session'):c('flight_recorder_'+k.removesuffix('_session'),'Incident windows '+k+'.',recorder.get(k))
     for i,link in enumerate(s.get('cooperative',{}).get('decoders',[])[:2]):
         cache=link.get('peer_cache') or {}
         g('native_peer_cache_entries','Fresh native shadow ICAO cache entries.',cache.get('cached'),receiver=f'RX{i+1}')

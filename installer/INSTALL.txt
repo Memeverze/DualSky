@@ -1,4 +1,4 @@
-DualSky 1.4.4 Alpha 4
+DualSky 1.4.4 Alpha 5
 
 Before upgrading, stop the old DualSky console with Ctrl+C and back up its
 installation folder and data. Choose the existing installation directory in
@@ -35,3 +35,7 @@ and Configure-DualSkyLAN.ps1. Diagnostics shows effective listener status.
 
 Alpha 4: see NETWORK-ENRICHMENT.md for the opt-in external position providers
 and their local-only analytics.
+
+Alpha 5: see SPATIAL-INTELLIGENCE.md for optional passwordless aggregate viewer,
+private spatial heatmaps, reference history import, incident recorder and shadow
+corroboration. Guest viewing is disabled until explicitly enabled by an admin.

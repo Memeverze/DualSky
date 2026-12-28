@@ -224,3 +224,7 @@ footer{color:#879fb3;font-size:11px;gap:8px}
 .auth-panel form button { margin-top:6px; }
 .auth-panel .notice { margin:16px 0 0; }
 .auth-gate.hidden,.auth-panel .hidden,.shell.hidden,.header-right .hidden,#nav button.hidden { display:none!important; }
+
+#guestLogin{width:100%;margin-top:12px}.session-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}textarea{width:100%;background:#0b1521;color:var(--fg);border:1px solid var(--line);font:inherit;padding:8px;resize:vertical}
+
+.spatial-controls{display:flex;flex-wrap:wrap;gap:12px}.spatial-controls label{display:grid;gap:5px;min-width:125px}.incident-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.incident-row small{display:block;color:var(--muted);margin-top:5px}.incident-row strong{overflow-wrap:anywhere}.incident-row a{flex:none}

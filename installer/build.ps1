@@ -106,13 +106,13 @@ Copy-Item (Join-Path $PSScriptRoot 'RELEASE-NOTES.md') -Destination $output
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 6 not found on runner' }
 $payload=Join-Path $work 'payload'
-Invoke-Checked { & python (Join-Path $root 'update_transaction.py') build-payload $stage $payload '1.4.4-alpha.4' }
+Invoke-Checked { & python (Join-Path $root 'update_transaction.py') build-payload $stage $payload '1.4.4-alpha.5' }
 Copy-Item -LiteralPath (Join-Path $payload 'package-manifest.json') -Destination (Join-Path $stage 'package-manifest.json')
 Invoke-Checked { & $compiler "/DStageDir=$stage" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'setup.iss') }
-$installer = Join-Path $output 'DualSky-1.4.4-Alpha.4-Setup-x64.exe'
+$installer = Join-Path $output 'DualSky-1.4.4-Alpha.5-Setup-x64.exe'
 if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Missing installer' }
 Invoke-Checked { & $compiler "/DPayloadDir=$payload" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'payload.iss') }
-if (!(Test-Path -LiteralPath (Join-Path $output 'DualSky-1.4.4-Alpha.4-Update-x64.exe') -PathType Leaf)) { throw 'Missing extract-only update payload' }
-$assetNames = @('DualSky-1.4.4-Alpha.4-Setup-x64.exe', 'DualSky-1.4.4-Alpha.4-Update-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
+if (!(Test-Path -LiteralPath (Join-Path $output 'DualSky-1.4.4-Alpha.5-Update-x64.exe') -PathType Leaf)) { throw 'Missing extract-only update payload' }
+$assetNames = @('DualSky-1.4.4-Alpha.5-Setup-x64.exe', 'DualSky-1.4.4-Alpha.5-Update-x64.exe', 'DualSky1090-source.zip', 'RTL-SDR-Blog-v1.3.6-source.zip')
 $assetNames | ForEach-Object { $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $output $_); "$($hash.Hash.ToLowerInvariant())  $_" } | Set-Content -Encoding ascii (Join-Path $output 'SHA256SUMS.txt')
 Write-Host "Installer size: $((Get-Item $installer).Length) bytes"

@@ -9,7 +9,13 @@
     "port": 8099,
     "tls_cert": "",
     "tls_key": "",
-    "allowed_hosts": []
+    "allowed_hosts": [],
+    "trusted_networks": [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "100.64.0.0/10"
+    ]
   },
   "beast": {
     "host": "0.0.0.0",
@@ -127,5 +133,13 @@
     "enabled": false,
     "url": "http://127.0.0.1/tar1090",
     "interval_seconds": 30
+  },
+  "spatial": {
+    "enabled": true,
+    "days": 14,
+    "max_mib": 256
+  },
+  "flight_recorder": {
+    "enabled": true
   }
 }

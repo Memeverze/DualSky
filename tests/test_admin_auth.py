@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
-from admin_auth import Auth, RateLimited, listener, valid_host, trusted_client, SESSION_SECONDS, IDLE_SECONDS
+from admin_auth import Auth, RateLimited, listener, valid_host, trusted_client, validate_trusted_networks, SESSION_SECONDS, IDLE_SECONDS
 from appliance import DashboardHTTPServer, instance_guard, snapshot_config, restore_config
 import dualsky
 
@@ -20,7 +20,14 @@ class Fixture:
               site={'name':'fixture','latitude':50.1,'longitude':10.1},receivers=[{'device_identity':{'serial':'private'},'error':'private-path'}],
               aircraft=[{'hex':'aa0001','lat':50.2,'lon':10.2,'bearing':120,'registry':{'registration':'PRIVATE_TEST'},'correlated_ranges_nm':[12.3,None],'correlated_sources':['adsb.fi ADS-B',None]}],comparison={},merge={},outputs=[{'host':'10.0.0.1','clients':[{'ip':'10.0.0.2'}]}],
               config={'secret':'private'}, discovery={'serial':'private'})
+    class HistoryFixture:
+        def fetch(self,hours,limit):
+            return [{'ts':1,'union':5,'output_rate':8,'rx':[{'rate':5,'aircraft':3,'p95_nm':42.12,'noise':-32,'signal':'CANARY_SIGNAL','coverage':{'lat':50.123},'secret':'CANARY_HISTORY'}]}]
+    history=HistoryFixture()
     def reset_coverage(self):self.reset=True
+    def apply_settings(self,data):
+        self.cfg=copy.deepcopy(self.cfg)
+        self.cfg['dashboard']['trusted_networks']=validate_trusted_networks(data['dashboard']['trusted_networks'])
 
 class AuthTest(unittest.TestCase):
     def test_setup_persistence_and_recovery(self):
@@ -147,12 +154,15 @@ class HTTPAuthTest(unittest.TestCase):
         self.auth.recover(PASSWORD);self.auth.set_account('viewer',PASSWORD)
         viewer=self.login('viewer');code,snap,_=self.req('/api/state',headers=viewer)
         self.assertIsNone(snap['site']['latitude']);self.assertIsNone(snap['site']['longitude'])
-        self.assertIsNone(snap['aircraft'][0]['lat']);self.assertIsNone(snap['aircraft'][0]['lon'])
-        self.assertEqual(snap['aircraft'][0]['registry'],{});self.assertEqual(snap['aircraft'][0]['correlated_ranges_nm'],[None,None])
+        self.assertEqual(snap['aircraft'],[]);self.assertEqual(snap['outputs'],[])
         self.assertEqual(code,200);self.assertFalse(snap['can_control']);self.assertNotIn('control_token',snap)
-        self.assertNotIn('private',json.dumps(snap));self.assertIn('hidden',json.dumps(snap))
-        for path in ('/api/log','/api/history.csv','/api/aircraft.csv','/api/feeder','/api/rf-lab'):
+        self.assertNotIn('private',json.dumps(snap));self.assertNotIn('aa0001',json.dumps(snap));self.assertNotIn('PRIVATE_TEST',json.dumps(snap))
+        for path in ('/api/log','/api/history.csv','/api/aircraft.csv','/api/feeder','/api/rf-lab','/api/spatial','/api/flight-recorder','/api/flight-recorder/incident','/api/auth/sessions','/api/health'):
             self.assertEqual(self.req(path,headers=viewer)[0],403)
+        self.assertEqual(self.req('/metrics',headers=viewer)[0],401)
+        self.assertEqual(self.req('/api/metrics',headers=viewer)[0],401)
+        code,history,_=self.req('/api/history',headers=viewer)
+        self.assertEqual(code,200);self.assertNotIn('CANARY',json.dumps(history));self.assertEqual(history[0]['rx'][0]['p95_nm'],40)
         self.assertEqual(self.req('/api/reset-coverage',{},viewer)[0],403)
         self.assertEqual(self.req('/api/auth/metrics',{},viewer)[0],403)
         admin=self.login()
@@ -160,6 +170,43 @@ class HTTPAuthTest(unittest.TestCase):
         with patch('dualsky.exposition',return_value='test_metric 1\n'):
             self.assertEqual(self.req('/metrics',headers={'Authorization':'Bearer '+doc['token']})[0],200)
             self.assertEqual(self.req('/api/state',headers={'Authorization':'Bearer '+doc['token']})[0],401)
+    def test_passwordless_guest_enable_disable_and_session_revoke(self):
+        self.assertEqual(self.req('/api/auth/guest',{}, {'X-DualSky-Auth':'1'})[0],401)
+        self.auth.recover(PASSWORD);admin=self.login()
+        self.assertEqual(self.req('/api/auth/guest-settings',{'enabled':True},admin)[0],403)
+        self.assertEqual(self.req('/api/auth/guest-settings',{'enabled':True,'current_password':PASSWORD},admin)[0],200)
+        self.assertTrue(Auth(self.tmp.name).guest_enabled)
+        code,_,cookie=self.req('/api/auth/guest',{}, {'X-DualSky-Auth':'1'})
+        self.assertEqual(code,200)
+        guest={'Cookie':cookie.split(';')[0]};code,status,_=self.req('/api/auth/status',headers=guest)
+        self.assertEqual(status['role'],'viewer');self.assertTrue(status['guest']);guest['X-DualSky-Token']=status['csrf']
+        self.assertEqual(self.req('/api/state',headers=guest)[0],200)
+        for p in ('/api/spatial','/api/flight-recorder','/api/auth/sessions','/api/health'):
+            self.assertEqual(self.req(p,headers=guest)[0],403)
+        self.assertEqual(self.req('/api/settings',{},guest)[0],403)
+        self.assertEqual(self.req('/metrics',headers=guest)[0],401)
+        code,sessions,_=self.req('/api/auth/sessions',headers=admin)
+        self.assertEqual(code,200);self.assertEqual(len(sessions['sessions']),2)
+        self.assertNotIn('csrf',json.dumps(sessions));self.assertNotIn(cookie.split(';')[0],json.dumps(sessions))
+        # Separate session revocation and guest disable, both reauthenticated.
+        identifier=next(s['id'] for s in sessions['sessions'] if s['guest'])
+        self.assertEqual(self.req('/api/auth/revoke',{'id':identifier,'current_password':PASSWORD},admin)[0],200)
+        self.assertEqual(self.req('/api/state',headers=guest)[0],401)
+        code,_,cookie=self.req('/api/auth/guest',{}, {'X-DualSky-Auth':'1'});self.assertEqual(code,200)
+        self.assertEqual(self.req('/api/auth/guest-settings',{'enabled':False,'current_password':PASSWORD},admin)[0],200)
+        self.assertEqual(self.req('/api/state',headers={'Cookie':cookie.split(';')[0]})[0],401)
+        self.assertEqual(self.req('/api/state',headers=admin)[0],200)
+        self.assertFalse(Auth(self.tmp.name).guest_enabled)
+
+    def test_trusted_network_settings(self):
+        self.auth.recover(PASSWORD);admin=self.login()
+        self.assertEqual(self.req('/api/settings',{'dashboard':{'trusted_networks':[]}},admin)[0],400)
+        self.assertEqual(self.req('/api/auth/networks',{'trusted_networks':['0.0.0.0/0'],'current_password':PASSWORD},admin)[0],400)
+        self.assertEqual(self.req('/api/auth/networks',{'trusted_networks':['10.1.2.0/24'],'current_password':PASSWORD},admin)[0],200)
+        self.assertTrue(trusted_client('10.1.2.99',['10.1.2.0/24']))
+        self.assertFalse(trusted_client('10.1.3.1',['10.1.2.0/24']))
+        self.assertTrue(trusted_client('127.0.0.1',[]))
+        self.assertEqual(self.req('/api/state',headers=admin)[0],200)
     def test_host_and_proxy_rejection(self):
         self.assertEqual(self.req('/',headers={'Host':'evil.example:'+str(self.port)})[0],403)
         self.assertEqual(self.req('/',headers={'X-Forwarded-For':'10.0.0.5'})[0],403)

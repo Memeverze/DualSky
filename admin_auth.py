@@ -71,18 +71,21 @@ class Auth:
         self.attempts = collections.deque()
         self.credentials = {}
         self.metrics_hash = None
+        self.guest_enabled = False
+        self.guest_attempts = collections.deque()
         self.error = None
         self.setup_code = None
         self.dummy = {'salt':secrets.token_hex(32),'hash':secrets.token_hex(32)}
         if self.path.exists():
             try:
                 with self.path.open(encoding='utf-8') as f: doc=json.load(f)
-                accounts=doc['accounts']; metric=doc.get('metrics_hash')
+                accounts=doc['accounts']; metric=doc.get('metrics_hash'); guest=doc.get('guest_enabled',False)
+                if type(guest) is not bool:raise ValueError('Invalid guest setting')
                 if doc['version']!=1 or not isinstance(accounts,dict) or 'admin' not in accounts or any(k not in ROLES or not valid_record(v) for k,v in accounts.items()):
                     raise ValueError('Invalid accounts')
                 if metric is not None and (not isinstance(metric,str) or not HEX.fullmatch(metric)):
                     raise ValueError('Invalid metric credential')
-                self.credentials=accounts; self.metrics_hash=metric
+                self.credentials=accounts; self.metrics_hash=metric;self.guest_enabled=guest
             except (OSError,ValueError,KeyError,TypeError):
                 self.error='Credential store unreadable. Stop DualSky and run local admin recovery; no remote access.'
         else:
@@ -99,9 +102,10 @@ class Auth:
                 with self.audit_path.open('a',encoding='utf-8') as f:
                     f.write(json.dumps({'utc':time.time(),'event':event,'role':role if role in ROLES else None})+'\n')
         except OSError: pass
-    def _save(self, accounts, metric):
-        atomic_private(self.path,{'version':1,'accounts':accounts,'metrics_hash':metric})
-        self.credentials=accounts; self.metrics_hash=metric; self.error=None
+    def _save(self, accounts, metric, guest=None):
+        if guest is None:guest=self.guest_enabled
+        atomic_private(self.path,{'version':1,'accounts':accounts,'metrics_hash':metric,'guest_enabled':guest})
+        self.credentials=accounts; self.metrics_hash=metric; self.guest_enabled=guest;self.error=None
     def _throttle(self, client):
         with self.lock:
             now=self.clock()
@@ -114,14 +118,14 @@ class Auth:
         with self.lock:
             if self.ready or self.error or not self.setup_code or not isinstance(code,str) or not hmac.compare_digest(code,self.setup_code):
                 self.audit('setup_rejected');return False
-            self._save({'admin':password_record(password)},None)
+            self._save({'admin':password_record(password)},None,False)
             self.setup_code=None
             self.audit('admin_created','admin')
             return True
     def recover(self,password):
         # CLI ONLY, with the process/data-directory lock held by the caller.
         with self.lock:
-            self._save({'admin':password_record(password)},None)
+            self._save({'admin':password_record(password)},None,False)
             self.sessions.clear();self.setup_code=None
             self.audit('local_admin_recovery','admin')
     def verify_admin(self,password,client):
@@ -140,6 +144,60 @@ class Auth:
             self._save(accounts,self.metrics_hash)
             self.sessions={k:v for k,v in self.sessions.items() if v['role']!=role}
             self.audit('account_changed',role)
+    def set_guest(self,enabled):
+        if type(enabled) is not bool or not self.ready:raise ValueError('Invalid guest setting.')
+        with self.lock:
+            self._save(dict(self.credentials),self.metrics_hash,enabled)
+            if not enabled:self.sessions={k:v for k,v in self.sessions.items() if not v.get('guest')}
+            self.audit('guest_enabled' if enabled else 'guest_disabled','admin')
+
+    def _issue_session(self,role,secure,guest=False):
+        self._prune()
+        if guest:
+            guests=[k for k,v in self.sessions.items() if v.get('guest')]
+            # An unauthenticated guest cannot evict an admin or a signed-in viewer.
+            if len(guests)>=24 or len(self.sessions)>=64:
+                if not guests:raise RateLimited('Guest sessions busy; retry later.')
+                del self.sessions[min(guests,key=lambda k:self.sessions[k]['last'])]
+        elif len(self.sessions)>=64:
+            guests=[k for k,v in self.sessions.items() if v.get('guest')]
+            del self.sessions[min(guests or list(self.sessions),key=lambda k:self.sessions[k]['last'])]
+        token=secrets.token_urlsafe(32);now=self.clock()
+        self.sessions[digest(token)]={'role':role,'csrf':secrets.token_urlsafe(32),'last':now,'created':now,
+                                      'expires':now+SESSION_SECONDS,'secure':bool(secure),'guest':guest,'id':secrets.token_hex(12)}
+        return token
+
+    def guest_login(self,client,secure):
+        with self.lock:
+            if not self.ready or not self.guest_enabled:return None
+            now=self.clock()
+            while self.guest_attempts and now-self.guest_attempts[0][0]>=60:self.guest_attempts.popleft()
+            if len(self.guest_attempts)>=48 or sum(c==client for _,c in self.guest_attempts)>=8:
+                raise RateLimited('Too many guest sessions. Try again in one minute.')
+            self.guest_attempts.append((now,client))
+            token=self._issue_session('viewer',secure,True)
+            self.audit('guest_login','viewer');return token
+
+    def session_list(self,current_header=None):
+        with self.lock:
+            self._prune();now=self.clock();current=self.cookie_token(current_header)
+            current_hash=digest(current) if current else None
+            return [{'id':v['id'],'role':v['role'],'guest':v['guest'],'secure':v['secure'],
+                     'current':k==current_hash,'age_seconds':max(0,round(now-v['created'])),
+                     'idle_seconds':max(0,round(now-v['last'])),'remaining_seconds':max(0,round(v['expires']-now))}
+                    for k,v in self.sessions.items()]
+
+    def revoke_session(self,identifier,current_header=None):
+        with self.lock:
+            self._prune();raw=self.cookie_token(current_header);current=digest(raw) if raw else None
+            if identifier=='others':
+                self.sessions={k:v for k,v in self.sessions.items() if k==current}
+            else:
+                if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{24}',identifier):
+                    raise ValueError('Invalid session ID.')
+                self.sessions={k:v for k,v in self.sessions.items() if v['id']!=identifier}
+            self.audit('session_revoked','admin')
+
     def rotate_metrics(self):
         with self.lock:
             token=secrets.token_urlsafe(32)
@@ -162,12 +220,7 @@ class Auth:
             with self.lock:
                 if not ok or role not in ROLES or self.credentials.get(role) is not record:
                     self.audit('login_rejected',role);return None
-                self._prune()
-                if len(self.sessions)>=64:
-                    del self.sessions[min(self.sessions,key=lambda k:self.sessions[k]['last'])]
-                token=secrets.token_urlsafe(32)
-                now=self.clock()
-                self.sessions[digest(token)]={'role':role,'csrf':secrets.token_urlsafe(32),'last':now,'expires':now+SESSION_SECONDS,'secure':bool(secure)}
+                token=self._issue_session(role,secure)
                 self.audit('login',role)
                 return token
         finally:self.kdf_slots.release()
@@ -184,7 +237,7 @@ class Auth:
         with self.lock:
             self._prune()
             value=self.sessions.get(digest(token))
-            if value is None or value['secure']!=bool(secure):return None
+            if value is None or value['secure']!=bool(secure) or value.get('guest') and not self.guest_enabled:return None
             value['last']=self.clock()
             return dict(value)
     def logout(self,header):
@@ -206,6 +259,8 @@ def validate_dashboard(cfg):
         raise ValueError('Configure both dashboard TLS certificate and private key, or neither.')
     if not isinstance(d['allowed_hosts'],list) or len(d['allowed_hosts'])>30 or any(not isinstance(x,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}',x) for x in d['allowed_hosts']):
         raise ValueError('Dashboard allowed_hosts must be a list of DNS names or IPv4 addresses.')
+    d.setdefault('trusted_networks',list(DEFAULT_NETWORKS))
+    d['trusted_networks']=validate_trusted_networks(d['trusted_networks'])
     return d
 
 def listener(d,auth,demo=False):
@@ -225,8 +280,25 @@ def valid_host(value,local_ip,port,secure,allowed=()):
         return (u.port or (443 if secure else 80))==port and u.hostname in ({local_ip.lower()}|({'localhost','127.0.0.1'} if local_ip.startswith('127.') else set())|{h.lower() for h in allowed})
     except ValueError:return False
 
-def trusted_client(ip):
+DEFAULT_NETWORKS=('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10')
+PRIVATE_NETWORKS=tuple(ipaddress.IPv4Network(x) for x in DEFAULT_NETWORKS)
+
+def validate_trusted_networks(values):
+    if not isinstance(values,list) or len(values)>32 or any(not isinstance(x,str) or '/' not in x or len(x)>32 for x in values):
+        raise ValueError('Trusted clients must be a list of at most 32 private IPv4 CIDRs.')
+    result=[]
+    for value in values:
+        try:network=ipaddress.IPv4Network(value,strict=True)
+        except ValueError:raise ValueError('Use a valid private IPv4 CIDR with a network address.')
+        if not any(network.subnet_of(parent) for parent in PRIVATE_NETWORKS):
+            raise ValueError('Trusted networks must be within private LAN / CGNAT ranges.')
+        if str(network) not in result:result.append(str(network))
+    return result
+
+def trusted_client(ip,networks=None):
     try:
         ip=ipaddress.IPv4Address(ip)
-        return ip.is_loopback or any(ip in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10'))
-    except ValueError:return False
+        if ip.is_loopback:return True
+        nets=PRIVATE_NETWORKS if networks is None else tuple(ipaddress.IPv4Network(x) for x in validate_trusted_networks(networks))
+        return any(ip in n for n in nets)
+    except (ValueError,TypeError):return False

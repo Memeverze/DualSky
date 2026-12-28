@@ -60,7 +60,7 @@ jobs:
       - name: Test fresh install, decoder runtime, upgrade and uninstall
         timeout-minutes: 6
         shell: pwsh
-        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.4-Alpha.4-Setup-x64.exe -UpdateBundle ./installer-dist/DualSky-1.4.4-Alpha.4-Update-x64.exe
+        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.4-Alpha.5-Setup-x64.exe -UpdateBundle ./installer-dist/DualSky-1.4.4-Alpha.5-Update-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DualSky-Windows-Installer
@@ -122,14 +122,14 @@ jobs:
           set -eu
           cd release
           sha256sum --check SHA256SUMS.txt
-          tag=v1.4.4-alpha.4
+          tag=v1.4.4-alpha.5
           # Never replace a pre-existing release asset or move a tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::Release already exists. Refusing to overwrite it."
             exit 1
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title 'DualSky v1.4.4 Alpha 4 — Windows Installer' \
+            --title 'DualSky v1.4.4 Alpha 5 — Spatial Intelligence & Reliability' \
             --notes-file RELEASE-NOTES.md \
-            DualSky-1.4.4-Alpha.4-Setup-x64.exe DualSky-1.4.4-Alpha.4-Update-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
+            DualSky-1.4.4-Alpha.5-Setup-x64.exe DualSky-1.4.4-Alpha.5-Update-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
           gh release view "$tag" --json url,tagName,isPrerelease,assets

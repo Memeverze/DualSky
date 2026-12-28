@@ -47,6 +47,7 @@ def parse_positions(doc,max_age,now=None,provider=None):
             # Distinguish network-derived positions from local RF telemetry.
             kind=provider+(' MLAT' if kind=='Feeder MLAT' else ' ADS-B' if r.get('type')=='adsb_icao' else ' position')
         out[key]={'lat':lat,'lon':lon,'ts':source_time-age,'source':kind,
+                  'altitude':r.get('alt_baro') if finite(r.get('alt_baro')) or r.get('alt_baro')=='ground' else r.get('altitude') if finite(r.get('altitude')) else None,
                   'registration':str(r.get('r') or '')[:120],'type':str(r.get('t') or '')[:120]}
     return out
 

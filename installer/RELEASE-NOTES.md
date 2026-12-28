@@ -1,6 +1,6 @@
-# DualSky 1.4.4 Alpha 4 — Windows installer
+# DualSky 1.4.4 Alpha 5 — Spatial Intelligence & Reliability
 
-Download and run **DualSky-1.4.4-Alpha.4-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.4-Alpha.5-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -20,6 +20,33 @@ Port 30005 is combined ADS-B; 30035 is elected single-clock MLAT.
 Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
+
+## New in Alpha 5
+
+- Optional passwordless guest viewer, disabled until explicitly enabled by the
+  administrator; both guest and password login viewers receive the same coarse,
+  allowlisted Overview and History data. No aircraft IDs, coordinates, receiver
+  identifiers, geographic maps, topology, logs, configuration or metrics.
+- Private-network CIDR restrictions and administrator session revocation; the
+  existing direct HTTPS requirement for remote administration remains.
+- Spatial Intelligence: independent RX1/RX2 observation heatmaps, overlap, direct
+  evidence and correlated position provenance, altitude/range/source/full-power
+  filters, and an isolated feeder reference layer. Hourly aggregates from
+  30-second samples, 14-day default retention; no absolute detection-rate claim.
+- Offline import of local structured readsb history JSON/GZip as a separate
+  reference layer, plus access to the configured feeder's tar1090 heatmap.
+- Aggregate Flight Recorder with restart, clock, link, capture and backpressure
+  incidents; two-minute pre/post windows, manual trigger and JSON export.
+- Independent peer-payload corroboration of network AP/weak-bit hypotheses;
+  unmatched hypotheses are inconclusive. Still shadow only; no new repaired
+  or network-derived frames enter Beast or MLAT. No decoder binary change.
+- Low-cardinality Prometheus spatial, incident and shadow evidence metrics.
+
+See SPATIAL-INTELLIGENCE.md for configuration and interpretation. Spatial and
+incident recording start automatically when eligible. Existing short-term raw
+capture and operational history are unchanged. Native tar1090 binary heatmap
+import, absolute detection efficiency and automatic geographic gain tuning are
+not implemented.
 
 ## New in Alpha 4 — network position correlation
 

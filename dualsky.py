@@ -48,10 +48,13 @@ from mlat_composite import CompositeQuality
 from mlat_feedback_bridge import fetch_feedback
 from enrichment import registry_load, fetch as fetch_positions, correlate
 from network_enrichment import NetworkPositions, eligible, PROVIDERS
+from viewer_privacy import public_state, public_history
+from spatial import SpatialStore,validate_spatial,site_key,STEP as SPATIAL_STEP
+from flight_recorder import FlightRecorder,validate_recorder
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.4-alpha.4"
+VERSION = "1.4.4-alpha.5"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -109,7 +112,7 @@ def validate(cfg):
         raise ValueError('Port conflict or invalid port. All internal, Beast and dashboard ports must be distinct.')
     if not 1 <= cfg['poll_seconds'] <= 30 or not 5 <= cfg['sample_seconds'] <= 600 or not 1 <= cfg['retention_days'] <= 365 or not 5 <= cfg['aircraft_ttl_seconds'] <= 120:
         raise ValueError('Invalid poll/sample/retention/aircraft TTL settings.')
-    return validate_feeder(validate_cooperative(validate_settings(cfg)))
+    return validate_recorder(validate_spatial(validate_feeder(validate_cooperative(validate_settings(cfg)))))
 
 def decoder_command(cfg, index, data_dir=None, *, device_index=None, net_only=False):
     """Build arguments accepted by TPainter v1.15-dev on Windows.
@@ -603,7 +606,7 @@ class Receiver:
 
 class App:
     def __init__(self,cfg,config_path,demo=False,data_dir=None):
-        self.cfg=validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))
+        self.cfg=validate_recorder(validate_spatial(validate_feeder(validate_cooperative(validate_mlat(validate_settings(cfg))))))
         self.config_path=config_path
         self.demo=demo
         self.lock=threading.RLock()
@@ -614,6 +617,8 @@ class App:
         self.data_dir=Path(chosen).expanduser().resolve() if chosen else ROOT/('demo-data' if demo else 'data')
         self.data_dir.mkdir(parents=True,exist_ok=True)
         self.history=History(self.data_dir/'history.sqlite3')
+        self.spatial=SpatialStore(self.data_dir,self.cfg['spatial'])
+        self.flight_recorder=FlightRecorder(self.data_dir,self.cfg['flight_recorder']['enabled'])
         self.events=collections.deque(maxlen=160)
         self.capture=Capture(self.data_dir/'capture',cfg['capture'],enabled=not demo)
         self.timing=Timing()
@@ -797,6 +802,7 @@ class App:
             except Exception:
                 self.shutdown()
                 raise
+        self.spatial.start();self.flight_recorder.start()
         for r in self.receivers: r.start()
         threading.Thread(target=self.merge_loop,daemon=True).start()
         threading.Thread(target=self.monitor,daemon=True).start()
@@ -914,6 +920,8 @@ class App:
             snap['rf_lab']={'groups':grouped(snap['aircraft']),'history':copy.deepcopy(self.rf_report),'gain_plan':gain_plan(snap),'operations':operations(snap),
                             'trial':self.gain_trial.view(mono),'conditional':self.conditional.info(mono) if self.conditional.signature is not None and self.conditional.signature==self.conditional_signature() else {'window_seconds':300,'observed_bins':0,'rows':[],'note':'Need simultaneous full-power reception with deduplication enabled'}}
             snap['feeder']['upstream']=copy.deepcopy(self.addon_release) if self.cfg['feeder']['enabled'] else None
+        snap['spatial']=self.spatial.info()
+        snap['flight_recorder']=self.flight_recorder.info()
         return snap
 
     def compact(self,snap):
@@ -929,6 +937,7 @@ class App:
     def monitor(self):
         prev=time.monotonic()
         next_save=0
+        next_spatial=0
         last_counts=[0,0]
         last_out=0
         last_states=[None,None]
@@ -944,6 +953,17 @@ class App:
                 last_out=self.merged
             prev=now
             snap=self.snapshot()
+            self.flight_recorder.observe(snap,now)
+            if now>=next_spatial:
+                next_spatial=now+SPATIAL_STEP
+                with self.lock:
+                    if self.cfg['spatial']['enabled']:
+                        wall=time.time()
+                        rec=[r.snapshot(wall) for r in self.receivers]
+                        # Receiver aircraft dictionaries and external position maps
+                        # are replaced, not mutated, by the telemetry workers.
+                        self.spatial.offer(dict(self.cfg['site']),[copy.deepcopy(r.get('device_identity')) for r in self.cfg['receivers']],
+                                           rec,self.external_positions,wall,self.cfg['enrichment']['max_age_seconds'])
             with self.lock:self.conditional.reset(self.conditional_signature() if all(self.receiver_healthy(r) and r['profile']=='full' for r in snap['receivers']) else None)
             self.gain_study.update(snap,now)
             if not self.demo and now>=self.next_hints:
@@ -1294,7 +1314,7 @@ class App:
             if 'beast' in data:
                 for k in ('mode','dedup_ms'):
                     if k in data['beast']: after['beast'][k]=data['beast'][k]
-            for section,keys in [('capture',('max_gib','reserve_gib')),
+            for section,keys in [('dashboard',('trusted_networks',)),('spatial',('enabled','days','max_mib')),('flight_recorder',('enabled',)),('capture',('max_gib','reserve_gib')),
                                  ('cooperative',('candidate_rate','candidate_capture','candidate_cap_mib','softbits','peer_hints','experimental_tuning','owner_hold_s','owner_margin','gain_trials')),
                                  ('power',('mode','max_rate','max_aircraft','quiet_minutes','max_sleep_minutes','probe_minutes','min_days','mlat_rx2','mlat_rx1','max_exclusive','prewake_minutes','protect_elected')),
                                  ('enrichment',('url','registry','max_age_seconds','providers','shadow_assist')),
@@ -1316,6 +1336,8 @@ class App:
             if before['mlat']['feedback_url']!=after['mlat']['feedback_url']:
                 self.feedback_doc=None;self.feedback_error=None;self.feedback_updated=None
             if before['power']['mode']!=after['power']['mode'] and after['power']['mode']!='off':self.power_override_until=0
+            self.spatial.settings=dict(after['spatial'])
+            self.flight_recorder.configure(after['flight_recorder']['enabled'])
             self.capture.settings=after['capture']
             self.candidate_journal.settings=after['cooperative']
             changed_site=before['site']!=after['site']
@@ -1347,6 +1369,7 @@ class App:
         if self.job: self.job.close()
         self.capture.close()
         self.candidate_journal.close()
+        self.spatial.close();self.flight_recorder.close()
 
     def simulate(self):
         from geometry import range_bearing
@@ -1425,7 +1448,7 @@ def make_handler(app,auth=None):
             hosts=getattr(app,'cfg',{}).get('dashboard',{}).get('allowed_hosts',[])
             if not self.secure():hosts=[]
             local_ip,port=self.connection.getsockname()[:2]
-            return (len(self.headers.get_all('Host',[]))==1 and trusted_client(self.client_address[0])
+            return (len(self.headers.get_all('Host',[]))==1 and trusted_client(self.client_address[0],getattr(app,'cfg',{}).get('dashboard',{}).get('trusted_networks'))
                     and valid_host(self.headers.get('Host'),local_ip,port,self.secure(),hosts))
         def origin_ok(self):
             scheme='https' if self.secure() else 'http'
@@ -1443,24 +1466,7 @@ def make_handler(app,auth=None):
             if not isinstance(body,dict):raise ValueError('Expected a JSON object.')
             return body
         def viewer_state(self,snap):
-            # Viewer dashboard has only coverage/overview/aircraft/history.
-            allowed=('version','ts','uptime','demo','site','receivers','aircraft','comparison','merge','outputs')
-            snap={k:snap[k] for k in allowed}
-            snap['config']={'retention_days':app.cfg['retention_days']}
-            # Keep receiver metrics, but do not leak station coordinates or network-derived aircraft metadata.
-            snap['site']={'name':'Receiver site','latitude':None,'longitude':None}
-            for aircraft in snap['aircraft']:
-                aircraft['has_position']=aircraft.get('lat') is not None
-                for k in ('lat','lon','bearing','pos_ts','registry'):
-                    aircraft[k]=None if k!='registry' else {}
-                aircraft['correlated_ranges_nm']=[None,None]
-                aircraft['correlated_sources']=[None,None]
-                aircraft['correlated_age_seconds']=[None,None]
-            for r in snap['receivers']:
-                for k in ('device_identity','identity_proof','identity_error','pid','error','poll_error'):r.pop(k,None)
-            for o in snap['outputs']:
-                o['host']='hidden';o['clients']=[{'ip':'hidden'} for _ in o['clients']];o.pop('error',None)
-            return snap
+            return public_state(snap,VERSION,app.cfg['retention_days'])
         def do_GET(self):
             url=urllib.parse.urlsplit(self.path)
             path=url.path
@@ -1469,16 +1475,16 @@ def make_handler(app,auth=None):
             try:
                 if path=='/api/auth/status':
                     session=self.access()
-                    self.respond({'role':session['role'] if session else None,'setup':bool(auth and not auth.ready and not auth.error and self.local()),'error':auth.error if auth and self.local() else None,'transport_ok':self.local() or self.secure(),'csrf':session.get('csrf') if session else None})
+                    self.respond({'role':session['role'] if session else None,'setup':bool(auth and not auth.ready and not auth.error and self.local()),'error':auth.error if auth and self.local() else None,'transport_ok':self.local() or self.secure(),'csrf':session.get('csrf') if session else None,'guest_enabled':bool(auth and auth.ready and auth.guest_enabled),'guest':bool(session and session.get('guest'))})
                     return
                 session=self.access()
                 if path in ('/metrics','/api/metrics'):
-                    if not (session or auth and (self.local() or self.secure()) and auth.metric_allowed(self.headers.get('Authorization'))):
+                    if not (session and session['role'] in ('admin','demo') or auth and (self.local() or self.secure()) and auth.metric_allowed(self.headers.get('Authorization'))):
                         self.respond({'error':'Monitoring credential required.'},code=401);return
                 elif path.startswith('/api/'):
                     if not session:
                         self.respond({'error':'Login required.'},code=401);return
-                    if session['role']=='viewer' and path not in ('/api/state','/api/history','/api/health'):
+                    if session['role']=='viewer' and path not in ('/api/state','/api/history'):
                         self.respond({'error':'Administrator required.'},code=403);return
                 if path=='/':
                     self.respond((ROOT/'web/index.html').read_bytes(),'text/html; charset=utf-8')
@@ -1496,6 +1502,22 @@ def make_handler(app,auth=None):
                     '/fonts/IBMPlexMono-Regular.ttf','/fonts/IBMPlexMono-Medium.ttf',
                     '/fonts/oxanium-OFL.txt','/fonts/chakrapetch-OFL.txt','/fonts/ibmplexmono-OFL.txt'):
                     self.respond((ROOT/'web'/path[1:]).read_bytes(),'font/ttf' if path.endswith('.ttf') else 'text/plain; charset=utf-8')
+                elif path=='/api/auth/sessions':
+                    if not auth or session['role']!='admin':self.respond({'error':'Administrator required.'},code=403);return
+                    self.respond({'sessions':auth.session_list(self.headers.get('Cookie')),'guest_enabled':auth.guest_enabled,
+                                  'trusted_networks':app.cfg['dashboard'].get('trusted_networks',[])})
+                elif path=='/api/spatial':
+                    q=urllib.parse.parse_qs(url.query)
+                    with app.lock:
+                        epoch=site_key(app.cfg['site'],[r.get('device_identity') for r in app.cfg['receivers']])
+                    self.respond(app.spatial.report(epoch,int(q.get('hours',['24'])[0]),int(q.get('alt',['-1'])[0]),
+                                                   q.get('source',['all'])[0],q.get('phase',['all'])[0]))
+                elif path=='/api/flight-recorder':
+                    self.respond(app.flight_recorder.report())
+                elif path=='/api/flight-recorder/incident':
+                    identifier=urllib.parse.parse_qs(url.query).get('id',[''])[0]
+                    doc=app.flight_recorder.read(identifier)
+                    self.respond(doc,headers={'Content-Disposition':f'attachment; filename="dualsky-incident-{identifier}.json"'})
                 elif path=='/api/rf-lab':
                     self.respond(app.snapshot()['rf_lab'])
                 elif path=='/api/feeder':
@@ -1539,7 +1561,7 @@ def make_handler(app,auth=None):
                         self.respond(f.getvalue(),'text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="dualsky-history.csv"'})
                     else:
                         if session['role']=='viewer':
-                            rows=[{'ts':r['ts'],'union':r['union'],'output_rate':r['output_rate'],'rx':[{k:x.get(k) for k in ('rate','aircraft','p95_nm','signal','noise')} for x in r['rx']]} for r in rows]
+                            rows=public_history(rows)
                         self.respond(rows)
                 elif path=='/api/aircraft.csv':
                     rows=app.snapshot()['aircraft']
@@ -1575,7 +1597,7 @@ def make_handler(app,auth=None):
             if not self.context_ok() or not self.origin_ok() or not (self.local() or self.secure()) or getattr(app,'demo',False) or getattr(app,'stop',None) is not None and app.stop.is_set():
                 self.respond({'error':'Trusted same-origin administrator connection required.'},code=403);return
             try:
-                if self.path in ('/api/auth/login','/api/auth/setup'):
+                if self.path in ('/api/auth/login','/api/auth/setup','/api/auth/guest'):
                     if not auth or self.headers.get('X-DualSky-Auth')!='1':
                         self.respond({'error':'Invalid authentication request.'},code=403);return
                     data=self.read_json()
@@ -1583,7 +1605,7 @@ def make_handler(app,auth=None):
                         if not self.local() or not auth.setup(data.get('code'),data.get('password'),self.client_address[0]):
                             self.respond({'error':'Local setup code rejected.'},code=403);return
                         self.respond({'ok':True});return
-                    token=auth.login(data.get('role'),data.get('password'),self.client_address[0],self.secure())
+                    token=auth.guest_login(self.client_address[0],self.secure()) if self.path.endswith('/guest') else auth.login(data.get('role'),data.get('password'),self.client_address[0],self.secure())
                     if not token:
                         self.respond({'error':'Invalid credentials.'},code=401);return
                     self.respond({'ok':True},headers={'Set-Cookie':auth.cookie(token,self.secure())});return
@@ -1602,6 +1624,15 @@ def make_handler(app,auth=None):
                         self.respond({'error':'Current administrator password required.'},code=403);return
                     auth.set_account(data.get('role'),data.get('password'))
                     self.respond({'ok':True});return
+                if self.path in ('/api/auth/guest-settings','/api/auth/networks','/api/auth/revoke'):
+                    if not auth.verify_admin(data.get('current_password'),self.client_address[0]):
+                        self.respond({'error':'Current administrator password required.'},code=403);return
+                    if self.path.endswith('/guest-settings'):auth.set_guest(data.get('enabled'))
+                    elif self.path.endswith('/networks'):
+                        app.apply_settings({'dashboard':{'trusted_networks':data.get('trusted_networks')}})
+                        auth.audit('trusted_networks_changed','admin')
+                    else:auth.revoke_session(data.get('id'),self.headers.get('Cookie'))
+                    self.respond({'ok':True});return
                 if self.path=='/api/auth/metrics':
                     self.respond({'token':auth.rotate_metrics()});return
                 if self.path in ('/api/updates/check','/api/updates/download','/api/updates/settings'):
@@ -1618,6 +1649,7 @@ def make_handler(app,auth=None):
                         if app.gain_trial.active:raise ValueError('Cancel the gain experiment first')
                         app.receivers[idx].command(action)
                 elif self.path=='/api/settings':
+                    if 'dashboard' in data:raise ValueError('Use the security settings route')
                     app.apply_settings(data)
                 elif self.path=='/api/adsbim/check':
                     self.respond(app.check_addon());return
@@ -1640,6 +1672,8 @@ def make_handler(app,auth=None):
                     else:
                         self.respond({'devices':app.scan_devices(force=True),'queued':False})
                     return
+                elif self.path=='/api/flight-recorder/trigger':
+                    self.respond({'id':app.flight_recorder.manual()});return
                 elif self.path=='/api/reset-coverage':
                     app.reset_coverage()
                 else:
