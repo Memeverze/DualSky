@@ -1,4 +1,4 @@
-DualSky 1.4.4 Alpha 2
+DualSky 1.4.4 Alpha 3
 
 Before upgrading, stop the old DualSky console with Ctrl+C and back up its
 installation folder and data. Choose the existing installation directory in
@@ -25,7 +25,10 @@ Prometheus monitoring token, configuration recovery and update staging.
 The optional service is not automatically registered by Setup.
 Unsigned releases are never installed automatically.
 
-Alpha 2 includes the Apply-DualSkyUpdate.ps1 offline signed transaction
+Alpha 3 includes the Apply-DualSkyUpdate.ps1 offline signed transaction
 and rollback helper. Read PHASE-1.md before use. The published prototypes
 are unsigned; the helper intentionally refuses them. Use Setup-x64.exe
 for a normal upgrade. Do not use Update-x64.exe as a normal installer.
+
+Service mode now resolves the same active configuration from normal launch
+and Configure-DualSkyLAN.ps1. Diagnostics shows effective listener status.

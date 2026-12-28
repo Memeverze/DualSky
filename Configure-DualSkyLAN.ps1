@@ -4,8 +4,8 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory=$true)][string]$Address,
-    [string]$DataDir = (Join-Path $PSScriptRoot 'data'),
-    [string]$Config = (Join-Path $PSScriptRoot 'config.json'),
+    [string]$DataDir,
+    [string]$Config,
     [switch]$Firewall
 )
 $ErrorActionPreference='Stop'
@@ -18,7 +18,18 @@ if (!($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or (
 $root=$PSScriptRoot
 $py=Join-Path $root 'python\python.exe'
 if (!(Test-Path -LiteralPath $py)) { throw 'Embedded Python not found.' }
-$data=[IO.Path]::GetFullPath($DataDir)
+# Resolve exactly the same paths as ordinary startup, including an existing
+# matching service. Explicit overrides remain possible.
+$pathArgs=@('--print-runtime-paths')
+if ($Config) { $pathArgs+=@('--config',$Config) }
+if ($DataDir) { $pathArgs+=@('--data-dir',$DataDir) }
+$paths=& $py (Join-Path $root 'dualsky.py') @pathArgs
+if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the active DualSky configuration.' }
+$resolved=$paths | ConvertFrom-Json
+$Config=$resolved.config
+$data=$resolved.data_dir
+Write-Host "Configuring LAN HTTPS for $Config"
+
 $certDir=Join-Path $data ('tls-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 if ($Firewall) {
     $id=[Security.Principal.WindowsIdentity]::GetCurrent()

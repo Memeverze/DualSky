@@ -28,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from admin_auth import Auth, RateLimited, validate_dashboard, listener, valid_host, trusted_client
-from appliance import DashboardSupervisor, instance_guard, snapshot_config, restore_config
+from appliance import DashboardSupervisor, instance_guard, snapshot_config, restore_config, runtime_paths
 from release_update import UpdateManager
 from beast import BeastParser, Diversity, Fanout
 from feeder import validate_feeder, poll as poll_feeder, compare as compare_feeder
@@ -50,7 +50,7 @@ from enrichment import registry_load, fetch as fetch_positions, correlate
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.4-alpha.2"
+VERSION = "1.4.4-alpha.3"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']
@@ -873,7 +873,7 @@ class App:
                   'merge':{'mode':self.cfg['beast']['mode'],'dedup_ms':self.cfg['beast']['dedup_ms'],
                            'frames':self.merged,'rate':self.output_rate,'duplicates':self.duplicates,'overload':self.overload,
                            'by_receiver':self.output_by_receiver[:],'queue':self.inbox.qsize()},
-                  'events':list(self.events),'config':copy.deepcopy(self.cfg),
+                  'events':list(self.events),'config':copy.deepcopy(self.cfg),'dashboard_runtime':copy.deepcopy(getattr(self,'dashboard_runtime',{})),
                   'discovery':{'devices':copy.deepcopy(self.devices),'time':self.scan_time,'error':self.scan_error,'cached':self.radios_active() or self.scan_cached,'rescan_pending':self.rescan_pending}}
         with self.lock:
             links=[r.decoder_link for r in self.receivers]
@@ -1677,7 +1677,8 @@ def probe_decoders(cfg):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',type=Path,default=ROOT/'config.json')
+    parser.add_argument('--config',type=Path,help='Explicit configuration; defaults to the matching installed service configuration when registered.')
+    parser.add_argument('--print-runtime-paths',action='store_true',help='Print resolved config/data paths without starting reception.')
     parser.add_argument('--demo',action='store_true',help='Simulated dashboard only; never opens Beast ports or starts SDRs.')
     parser.add_argument('--no-browser',action='store_true')
     parser.add_argument('--supervised',action='store_true',help='Child of local service host; stdin stop command and monitor heartbeat.')
@@ -1691,10 +1692,12 @@ def main():
     parser.add_argument('--allowed-host',action='append',default=[],help='Additional trusted TLS hostname (repeat with --enable-lan).')
     parser.add_argument('--disable-lan',action='store_true',help='Offline restore loopback-only HTTP.')
     args=parser.parse_args()
-    path=args.config.resolve()
     try:
         chosen=args.data_dir or (os.environ.get('DUALSKY_DATA_DIR') if not args.demo else None)
-        directory=Path(chosen).expanduser().resolve() if chosen else ROOT/('demo-data' if args.demo else 'data')
+        path,directory=runtime_paths(ROOT,args.config,chosen,args.demo)
+        if args.print_runtime_paths:
+            print(json.dumps({'config':str(path),'data_dir':str(directory)}))
+            return
         if sum(bool(v) for v in (args.recover_admin,args.restore_config,args.enable_lan,args.disable_lan))>1:
             raise ValueError('Use one offline administration operation at a time.')
         if args.restore_config:
@@ -1736,6 +1739,14 @@ def main():
         if args.probe and args.demo:
             raise ValueError('Choose --probe or --demo, not both.')
         if args.demo:
+            if args.supervised and cfg['dashboard']['tls_cert']:
+                try:
+                    bind,context=listener(cfg['dashboard'],Auth(directory))
+                    if not context:raise RuntimeError('TLS prerequisites incomplete')
+                    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as trial:trial.bind((bind,0))
+                    print('Offline service TLS preflight: '+bind+' (certificate loaded and bind checked)',flush=True)
+                except (OSError,ValueError,RuntimeError) as exc:
+                    print('Offline service TLS preflight failed: '+str(exc),flush=True)
             cfg['dashboard']={'host':'127.0.0.1','port':8100,'tls_cert':'','tls_key':'','allowed_hosts':[]}
         elif not (ROOT/cfg['decoder_exe']).is_file():
             raise RuntimeError('dump1090 executable not found. Check decoder_exe in config.json.')
@@ -1747,12 +1758,19 @@ def main():
             return
         with instance_guard(directory):
             auth=Auth(directory)
+            lan_reason=None
             try:host,tls=listener(cfg['dashboard'],auth,args.demo)
             except (OSError,ValueError) as exc:
+                lan_reason='TLS load failed in this process: '+str(exc)
                 print('HTTPS configuration unavailable; using local HTTP:',exc,flush=True)
                 host,tls='127.0.0.1',None
             app=App(cfg,path,args.demo,data_dir=directory)
             app.supervised=args.supervised
+            if not lan_reason and cfg['dashboard']['host']!=host:
+                lan_reason='Administrator setup incomplete or TLS certificate/key not configured.'
+            app.dashboard_runtime={'requested_host':cfg['dashboard']['host'],'host':host,'port':cfg['dashboard']['port'],
+                                   'https':bool(tls),'config_path':str(path),'data_path':str(directory),
+                                   'supervised':args.supervised,'listening':False,'reason':lan_reason}
             dashboard=None
             try:
                 app.start()
@@ -1775,6 +1793,9 @@ def main():
                     print(f'Elected single-clock MLAT Beast: {cfg["beast"]["host"]}:{cfg["mlat"]["port"]}',flush=True)
                     print('Press Ctrl+C to stop both decoders safely.',flush=True)
                 def report_dashboard(message):
+                    with app.lock:
+                        app.dashboard_runtime['listening']=message.startswith('Dashboard listener ready:')
+                        app.dashboard_runtime['listener_status']=message
                     print(message,flush=True);app.event(message)
                 dashboard=DashboardSupervisor((host,cfg['dashboard']['port']),make_handler(app,auth),tls,app.stop,report_dashboard,
                       ready=None if args.no_browser else lambda:threading.Timer(.7,lambda:webbrowser.open(url)).start())

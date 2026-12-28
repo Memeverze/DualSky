@@ -113,3 +113,49 @@ class DashboardSupervisor:
                 self.report('Dashboard listener unavailable; RF reception continues; retrying: '+str(exc))
                 self.stop.wait(self.retry_seconds)
     def close(self):self.thread.join(3)
+
+def paths_from_service_argv(root,argv):
+    """Recognize only a service installed by this exact DualSky directory."""
+    root=Path(root).resolve()
+    try:
+        if len(argv)!=7 or argv[1]!='-u' or Path(argv[0]).resolve()!=root/'python'/'python.exe' or Path(argv[2]).resolve()!=root/'service_host.py':
+            return None
+        if argv[3]!='--config' or argv[5]!='--data-dir':return None
+        config,data=Path(argv[4]),Path(argv[6])
+        if not config.is_absolute() or not data.is_absolute():return None
+        if str(config).startswith(('\\\\','//')) or str(data).startswith(('\\\\','//')):return None
+        if config.resolve()!=data.resolve()/'service-config.json':return None
+        return config.resolve(),data.resolve()
+    except (OSError,ValueError,TypeError):return None
+
+def service_paths(root):
+    """Read the local SCM service registration; do not start or alter it."""
+    if os.name!='nt':return None
+    import ctypes as c
+    from ctypes import wintypes as w
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,r'SYSTEM\CurrentControlSet\Services\DualSky') as key:
+            value,kind=winreg.QueryValueEx(key,'ImagePath')
+        if kind==winreg.REG_EXPAND_SZ:value=os.path.expandvars(value)
+        if not isinstance(value,str):return None
+        shell=c.WinDLL('shell32',use_last_error=True)
+        kernel=c.WinDLL('kernel32',use_last_error=True)
+        shell.CommandLineToArgvW.argtypes=[w.LPCWSTR,c.POINTER(c.c_int)]
+        shell.CommandLineToArgvW.restype=c.POINTER(w.LPWSTR)
+        kernel.LocalFree.argtypes=[w.HLOCAL];kernel.LocalFree.restype=w.HLOCAL
+        count=c.c_int();ptr=shell.CommandLineToArgvW(value,c.byref(count))
+        if not ptr:return None
+        try:argv=[ptr[i] for i in range(count.value)]
+        finally:kernel.LocalFree(c.cast(ptr,w.HLOCAL))
+        return paths_from_service_argv(root,argv)
+    except (OSError,ValueError,TypeError):return None
+
+def runtime_paths(root,config=None,data=None,demo=False,lookup=service_paths):
+    root=Path(root).resolve()
+    config=Path(config).expanduser().resolve() if config else None
+    data=Path(data).expanduser().resolve() if data else None
+    service=lookup(root) if not demo else None
+    if service and (config is None or config==service[0]) and (data is None or data==service[1]):
+        config=config or service[0];data=data or service[1]
+    return config or root/'config.json',data or root/('demo-data' if demo else 'data')

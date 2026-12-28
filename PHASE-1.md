@@ -1,4 +1,4 @@
-# DualSky v1.4.4 Alpha 2 — appliance foundation and update recovery
+# DualSky v1.4.4 Alpha 3 — appliance foundation and update recovery
 
 This is an opt-in Windows prerelease, not a replacement for the working receiver
 until you choose to upgrade. The two decoder roles, Beast ports, elected MLAT
@@ -99,14 +99,31 @@ From elevated PowerShell 7, after stopping the existing console:
 
 Pass -DataDir with the existing absolute data directory if not using the
 default. The script creates data/service-config.json once from config.json
-and uses the same historical data. Later changes made in service mode use
-the service config, not the console config. To use console mode with the
-service config, first stop the service, then:
+and uses the same historical data. Alpha 3 resolves the active service
+config/data paths by default when the matching service is registered, so
+the normal console and Configure-DualSkyLAN.ps1 no longer silently use
+another configuration. Explicit configuration/data arguments override
+this selection. Check the resolved paths without starting anything:
+
+    .\Start-DualSky.cmd --print-runtime-paths
+
+When switching from service to console, first stop the service. The
+explicit command below remains valid:
 
     .\Start-DualSky.cmd --config data\service-config.json --data-dir data
 
-For LAN setup/recovery on that service use the same explicit config and
-data paths; stop the service first. The service supervisor restarts a dead
+For LAN setup/recovery, stop the service first. The helper now resolves
+the matching service paths by default. A normal launch and the service must
+use the same configuration and certificate. The service installer grants
+the virtual account explicit read access to configured TLS files, including
+protected local certificate directories created before the service existed.
+For an existing Alpha 1 service that falls back to loopback, apply the
+working TLS config to its service-config.json using --enable-lan and grant
+NT SERVICE\DualSky read access to the specific configured cert/key files
+(and traversal of their protected TLS directory), or rerun
+Configure-DualSkyLAN.ps1 while the service is stopped. The latter generates
+a new certificate that clients must independently verify/trust. Diagnostics
+shows requested versus actual bind, HTTPS status and the active config path. The service supervisor restarts a dead
 or stalled management child with a bounded restart budget and backoff.
 Its internal heartbeat is not aircraft or frame traffic. The dashboard
 listener retries independently of the RF manager. A data-directory OS lock
@@ -145,7 +162,7 @@ digest is transfer integrity, not publisher authentication.
 
 **Normal manual upgrade:** download and use the Setup-x64.exe, not the
 Update-x64.exe. Stop the manager first and take a separate backup.
-Alpha 2 includes a transactional helper, but public prototype artifacts
+Alpha 3 includes a transactional helper, but public prototype artifacts
 are currently unsigned. Neither the dashboard nor the helper will execute
 an unsigned or incorrectly signed update payload. The signed transaction
 path is tested with an isolated CI-local certificate only; it does not

@@ -1,6 +1,6 @@
-# DualSky 1.4.4 Alpha 2 — Windows installer
+# DualSky 1.4.4 Alpha 3 — Windows installer
 
-Download and run **DualSky-1.4.4-Alpha.2-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.4-Alpha.3-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -21,7 +21,13 @@ Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
 
-## New in Alpha 2 — offline transactional updates
+## New in Alpha 3 — service LAN correction
+- A matching service registration now selects the canonical service configuration and data directory for normal launch and LAN setup, unless explicitly overridden.
+- Provisioning grants the virtual account narrowly scoped TLS certificate/key read access even when the protected certificate directory was made before the service existed.
+- Admin Diagnostics displays requested and effective dashboard bind, transport, configuration and fallback reason.
+- Offline Windows SCM smoke verifies protected TLS loading and wildcard socket bind in the actual service account without opening the SDRs.
+
+## New transactional updates (Alpha 2 groundwork)
 - Separately packaged managed update payload, selected and staged using the canonical GitHub release asset SHA-256.
 - Local explicitly authorized helper verifies Windows Authenticode and an independently trusted signer certificate SHA-256 fingerprint. No unsigned payload is executed. The public prototypes remain unsigned.
 - Verified private backup of the original program and data, interrupted transaction marker, per-file integrity, preflight disk checks, network-only decoder probe and automatic managed-file rollback on failure.

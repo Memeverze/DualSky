@@ -30,6 +30,26 @@ try {
     try {
         & $py -c "import sys;from admin_auth import Auth;Auth(sys.argv[1]).recover('fixture-password-not-used-on-live-systems')" $serviceData
         if ($LASTEXITCODE -ne 0) { throw 'Could not prepare fixture admin' }
+        # Simulate a certificate created before the virtual service exists.
+        $certDir=Join-Path $serviceData 'tls-ci-protected'
+        New-Item -ItemType Directory -Path $certDir | Out-Null
+        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls.exe $certDir /inheritance:r /grant:r "*${sid}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Fixture TLS ACL failed' }
+        $rsa=[Security.Cryptography.RSA]::Create(2048)
+        try {
+            $req=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=DualSky offline CI fixture',$rsa,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $cert=$req.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5),[DateTimeOffset]::UtcNow.AddDays(1))
+            $certPath=Join-Path $certDir 'cert.pem';$keyPath=Join-Path $certDir 'key.pem'
+            [IO.File]::WriteAllText($certPath,$cert.ExportCertificatePem())
+            [IO.File]::WriteAllText($keyPath,$rsa.ExportPkcs8PrivateKeyPem())
+            $cert.Dispose()
+        } finally { $rsa.Dispose() }
+        $serviceCfg=Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+        $serviceCfg.dashboard.host='0.0.0.0'
+        $serviceCfg.dashboard.tls_cert=$certPath
+        $serviceCfg.dashboard.tls_key=$keyPath
+        $serviceCfg | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $serviceData 'service-config.json')
         & (Join-Path $target 'Install-DualSkyService.ps1') -InstallDir $target -DataDir $serviceData -OfflineDemo -Start
         $ok=$false
         for ($i=0;$i -lt 60;$i++) {
@@ -40,6 +60,8 @@ try {
             Start-Sleep -Seconds 1
         }
         if (!$ok) { throw 'Offline virtual-account Windows service did not become healthy' }
+        if (!(Select-String -LiteralPath (Join-Path $serviceData 'service.log') -SimpleMatch 'Offline service TLS preflight: 0.0.0.0 (certificate loaded and bind checked)')) { throw 'Service could not load pre-existing protected TLS key or bind wildcard' }
+        Write-Host 'PASS: virtual account loads pre-existing protected TLS certificate and binds wildcard offline.'
         Stop-Service DualSky -ErrorAction Stop
         (Get-Service DualSky).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(45))
         Write-Host 'PASS: real Windows SCM start, offline child health, graceful stop.'
@@ -75,21 +97,21 @@ try {
     $stageDir=Join-Path $target 'data/update-staging'
     $backupRoot=Join-Path $env:RUNNER_TEMP ('DualSky update tests ' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $stageDir | Out-Null
-    $name='DualSky-1.4.4-Alpha.2-Update-x64.exe'
+    $name='DualSky-1.4.4-Alpha.3-Update-x64.exe'
     $staged=Join-Path $stageDir $name
     Copy-Item -LiteralPath $bundle -Destination $staged
     $meta=Join-Path $stageDir "$name.json"
     function Write-StageMetadata {
         @{
-            tag='v1.4.4-alpha.2';name=$name;size=(Get-Item -LiteralPath $staged).Length
+            tag='v1.4.4-alpha.3';name=$name;size=(Get-Item -LiteralPath $staged).Length
             sha256=(Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
-            url="https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.2/$name"
+            url="https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.3/$name"
         } | ConvertTo-Json | Set-Content -LiteralPath $meta -Encoding utf8NoBOM
     }
     # Only change the version declaration of the fixture so the signed copy is a
     # strictly newer release; no real user installation or downgrade bypass.
     $manager=Join-Path $target 'dualsky.py'
-    $oldCode=(Get-Content -LiteralPath $manager -Raw).Replace('VERSION = "1.4.4-alpha.2"','VERSION = "1.4.4-alpha.1"')
+    $oldCode=(Get-Content -LiteralPath $manager -Raw).Replace('VERSION = "1.4.4-alpha.3"','VERSION = "1.4.4-alpha.1"')
     Set-Content -LiteralPath $manager -Value $oldCode -Encoding utf8NoBOM
     $oldHash=(Get-FileHash -LiteralPath $manager).Hash
     Write-StageMetadata
@@ -101,8 +123,8 @@ try {
     try {
         $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=DualSky CI test only '+[Guid]::NewGuid().ToString('N')) -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(1)
         Export-Certificate -Cert $cert -FilePath $publicCert | Out-Null
-        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
         $signed=Set-AuthenticodeSignature -FilePath $staged -Certificate $cert -HashAlgorithm SHA256
         if ($signed.Status -ne 'Valid') { throw "CI-local test signature invalid: $($signed.Status)" }
         $pin=$cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
@@ -115,7 +137,7 @@ try {
         & (Join-Path $target 'Apply-DualSkyUpdate.ps1') -InstallDir $target -DataDir (Join-Path $target 'data') -Config $config -BackupRoot $backupRoot -Manifest $meta -SignerSha256 $pin -ConfirmMaintenance
         $committed=@(Get-ChildItem -LiteralPath $backupRoot -Directory | Where-Object { (Test-Path (Join-Path $_.FullName 'transaction.json')) -and (Get-Content (Join-Path $_.FullName 'transaction.json') -Raw | ConvertFrom-Json).state -eq 'committed' })
         if ($committed.Count -ne 1) { throw 'Missing committed update transaction' }
-        if (!(Select-String -LiteralPath $manager -SimpleMatch 'VERSION = "1.4.4-alpha.2"') -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Signed transaction failed to preserve program/config/data/driver' }
+        if (!(Select-String -LiteralPath $manager -SimpleMatch 'VERSION = "1.4.4-alpha.3"') -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Signed transaction failed to preserve program/config/data/driver' }
         Write-Host 'PASS: dedicated extract-only signed payload, verified backup and no-hardware post-update probe.'
         $tx=$committed[0].FullName
         & (Join-Path $tx 'tools/Apply-DualSkyUpdate.ps1') -Mode Rollback -InstallDir $target -DataDir (Join-Path $target 'data') -Transaction $tx -ConfirmMaintenance
@@ -123,7 +145,7 @@ try {
         Write-Host 'PASS: signed update and byte-exact program rollback on Windows.'
     } finally {
         if ($cert) {
-            foreach ($store in @('Root','TrustedPublisher','My')) { Remove-Item -LiteralPath "Cert:\CurrentUser\$store\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+            foreach ($store in @('Root','TrustedPublisher')) { Remove-Item -LiteralPath "Cert:\LocalMachine\$store\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue }; Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $publicCert -Force -ErrorAction SilentlyContinue
     }

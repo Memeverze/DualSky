@@ -10,7 +10,7 @@
 [Setup]
 AppId={{3AA8C7EA-D227-4573-A325-6D1172E2C82C}
 AppName=DualSky managed update payload
-AppVersion=1.4.4-alpha.2
+AppVersion=1.4.4-alpha.3
 AppPublisher=Memeverze
 DefaultDirName={tmp}\DualSkyUpdatePayload
 PrivilegesRequired=lowest
@@ -25,7 +25,7 @@ DisableReadyPage=yes
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputPath}
-OutputBaseFilename=DualSky-1.4.4-Alpha.2-Update-x64
+OutputBaseFilename=DualSky-1.4.4-Alpha.3-Update-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

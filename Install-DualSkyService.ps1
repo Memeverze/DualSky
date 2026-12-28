@@ -14,7 +14,7 @@ $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=[Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run locally from an elevated PowerShell.' }
 $root=(Resolve-Path -LiteralPath $InstallDir).Path
-if (-not $DataDir) { $DataDir=Join-Path $root 'data' }
+if (-not $DataDir) { $DataDir=if ($env:DUALSKY_DATA_DIR) {$env:DUALSKY_DATA_DIR} else {Join-Path $root 'data'} }
 $data=[IO.Path]::GetFullPath($DataDir)
 if ($root.StartsWith('\\') -or $data.StartsWith('\\')) { throw 'Service files and SQLite data must be on a local disk.' }
 foreach($p in @($root,$data)) {
@@ -52,6 +52,26 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot grant service program read access.' }
     & icacls.exe $data /grant 'NT SERVICE\DualSky:(OI)(CI)(M)' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot grant service data access.' }
+    # Generated TLS directories deliberately have inheritance disabled. When
+    # LAN setup preceded service creation, grant this virtual account access
+    # only to the configured certificate/key and their local TLS directory.
+    $dashboard=(Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).dashboard
+    if ($dashboard.tls_cert -and $dashboard.tls_key) {
+        foreach ($file in @($dashboard.tls_cert,$dashboard.tls_key)) {
+            $full=[IO.Path]::GetFullPath([string]$file,$root)
+            if (!(Test-Path -LiteralPath $full -PathType Leaf)) { throw "Configured TLS file missing: $full" }
+            $parent=Split-Path -Parent $full
+            # A generated protected directory may need explicit traversal.
+            if ($parent.StartsWith($data.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -and (Split-Path -Leaf $parent) -like 'tls-*') {
+                & icacls.exe $parent /grant 'NT SERVICE\DualSky:(RX)' | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot grant service certificate-directory traversal.' }
+            }
+            & icacls.exe $full /grant 'NT SERVICE\DualSky:(R)' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot grant read access to the configured TLS file.' }
+        }
+        Write-Host 'Configured TLS certificate/key granted read access to the DualSky service account.'
+    }
+
     & sc.exe description DualSky 'DualSky receiver watchdog; preserves local captures and configuration.' | Out-Null
     & sc.exe failure DualSky reset= 86400 actions= restart/30000/restart/60000/none/0 | Out-Null
     if ($Start) { Start-Service DualSky }

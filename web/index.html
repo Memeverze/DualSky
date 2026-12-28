@@ -121,12 +121,12 @@
     <section class="panel below"><div class="panel-head"><h2>Station data flow</h2></div><div class="flow-diagram"><div><strong>DUALSKY</strong><small>RX1 + RX2</small></div><div class="flow-ports"><span id="flowCombined"></span><span id="flowMLAT"></span></div><div><strong>ADSB.im</strong><small>Ultrafeeder / MLAT clients</small></div></div><div class="flow-return">← Read-only JSON telemetry / existing MLAT feedback bridge</div><p class="muted">Use the combined output for ADS-B and the elected single-clock stream for MLAT. The add-on does not modify either stream.</p></section>
   </div>
   <div class="view hidden" id="diagnostics">
-    <div class="two-grid" id="diagnosticCards"></div>
+    <section class="panel" id="dashboardRuntimePanel"><div class="panel-head"><h2>Dashboard listener</h2><span id="dashboardRuntimeBadge" class="badge"></span></div><div id="dashboardRuntime"></div></section><div class="two-grid below" id="diagnosticCards"></div>
     <section class="panel below"><div class="panel-head"><h2>System events</h2></div><div id="events"></div></section>
     <section class="panel below"><div class="panel-head"><h2>Decoder console log</h2><div class="toolbar"><select id="logReceiver"><option value="0">RX1</option><option value="1">RX2</option></select><button class="secondary" id="refreshLog">Refresh</button></div></div><pre id="logContent">Loading…</pre></section>
   </div>
   <div class="view hidden" id="settings">
-    <section class="panel"><div class="panel-head"><div><h2>Station & receiver settings</h2><small>Settings are persisted in config.json. Receiver changes restart affected decoders.</small></div></div><div id="settingsForm"></div></section>
+    <section class="panel"><div class="panel-head"><div><h2>Station & receiver settings</h2><small>Settings are persisted in the active configuration. Receiver changes restart affected decoders.</small></div></div><div id="settingsForm"></div></section>
     <section class="panel below hidden" id="updatesPanel"><div class="panel-head"><div><h2>DualSky updates</h2><small>Official GitHub releases · verified download only</small></div><span class="badge" id="updateBadge"></span></div>
       <div id="updateFacts"></div><div class="field-row"><div class="field"><label for="updateChannel">Release channel</label><select id="updateChannel"><option value="stable">Stable</option><option value="prototype">Prototype (includes alpha/beta)</option></select></div>
       <div class="check-group"><label><input type="checkbox" id="updateEnabled"> Automatic checks</label><label><input type="checkbox" id="updateAutoDownload"> Automatically stage verified release package</label></div></div>
