@@ -46,7 +46,7 @@ def auth_browser_smoke(browser):
                 app.start()
                 base=f'http://127.0.0.1:{srv.server_port}/'
                 page.goto(base)
-                page.wait_for_function("document.querySelector('#authTitle').textContent === 'Create administrator'",timeout=10000)
+                page.wait_for_function("() => document.querySelector('#authTitle').textContent === 'Create administrator'",timeout=10000)
                 page.screenshot(path=str(OUT/'admin-first-run.png'))
                 password='fixture password only 123'
                 page.fill('#setupCode',auth.setup_code);page.fill('#authPassword',password);page.fill('#confirmPassword',password)
@@ -57,7 +57,7 @@ def auth_browser_smoke(browser):
                 page.locator('#securityPanel').wait_for(state='visible')
                 page.fill('#accountPassword',password);page.fill('#currentPassword',password)
                 page.click('#saveAccount')
-                page.wait_for_function("document.querySelector('#accountPassword').value === ''")
+                page.wait_for_function("() => document.querySelector('#accountPassword').value === ''")
                 page.click('#signOut')
                 page.locator('#authForm').wait_for(state='visible')
                 page.select_option('#authRole','viewer');page.fill('#authPassword',password);page.click('#authSubmit')
