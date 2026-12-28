@@ -33,7 +33,7 @@ window.dualskyAuth=(()=>{
      shell.classList.add('hidden');gate.classList.remove('hidden');
      const setup=!!status.setup;
      el('authTitle').textContent=setup?'Create administrator':'Sign in';
-     el('authHint').textContent=setup?'Enter the private setup code from the DualSky console and choose a unique password.':status.error||(!status.transport_ok?'Remote administration requires HTTPS. Configure direct TLS on the receiver.':'Use your administrator or read-only viewer account.');
+     el('authHint').textContent=setup?'Enter the private setup code from the DualSky console and choose a unique password (4 characters minimum; longer recommended).':status.error||(!status.transport_ok?'Remote administration requires HTTPS. Configure direct TLS on the receiver.':'Use your administrator or read-only viewer account.');
      el('authRoleField').classList.toggle('hidden',setup);
      el('setupCodeField').classList.toggle('hidden',!setup);
      el('confirmPasswordField').classList.toggle('hidden',!setup);

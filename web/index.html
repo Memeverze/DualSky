@@ -16,8 +16,8 @@
     <form id="authForm" class="hidden">
       <div class="field" id="authRoleField"><label for="authRole">Account</label><select id="authRole"><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></div>
       <div class="field hidden" id="setupCodeField"><label for="setupCode">Local setup code</label><input id="setupCode" autocomplete="off" spellcheck="false"></div>
-      <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required minlength="12" maxlength="256"></div>
-      <div class="field hidden" id="confirmPasswordField"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="256"></div>
+      <div class="field"><label for="authPassword">Password</label><input id="authPassword" type="password" autocomplete="current-password" required minlength="4" maxlength="256"></div>
+      <div class="field hidden" id="confirmPasswordField"><label for="confirmPassword">Confirm password</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="4" maxlength="256"></div>
       <button type="submit" id="authSubmit" class="primary">Sign in</button>
     </form>
     <p id="authError" class="notice hidden" role="alert"></p>
@@ -135,8 +135,9 @@
     </section>
     <section class="panel below hidden" id="securityPanel"><div class="panel-head"><div><h2>Administration</h2><small>Passwords and scoped monitoring access</small></div><span class="badge ok">AUTHENTICATED</span></div>
       <div class="field-row"><div class="field"><label for="accountRole">Account</label><select id="accountRole"><option value="viewer">Viewer</option><option value="admin">Administrator</option></select></div>
-      <div class="field"><label for="accountPassword">New password</label><input id="accountPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password"></div></div>
-      <div class="field"><label for="currentPassword">Current administrator password</label><input id="currentPassword" type="password" maxlength="256" autocomplete="current-password"></div>
+      <div class="field"><label for="accountPassword">New password</label><input id="accountPassword" type="password" minlength="4" maxlength="256" autocomplete="new-password"></div></div>
+      <div class="field"><label for="currentPassword">Current administrator password</label><input id="currentPassword" type="password" minlength="4" maxlength="256" autocomplete="current-password"></div>
+      <p class="muted">Minimum 4 characters; a longer, unique password is strongly recommended, especially for remote administration.</p>
       <div class="toolbar"><button type="button" class="primary" id="saveAccount">Set password</button><button type="button" class="secondary" id="disableViewer">Disable viewer</button></div>
       <div class="toolbar below"><button class="secondary" id="rotateMetrics">Generate monitoring token</button><small>Revokes existing Prometheus token. Copy the new token once.</small></div>
       <div class="field hidden" id="metricsTokenField"><label for="metricsToken">Prometheus bearer token (shown once)</label><input id="metricsToken" readonly autocomplete="off"></div>

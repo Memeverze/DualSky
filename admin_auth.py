@@ -17,6 +17,8 @@ import time
 from urllib.parse import urlsplit
 
 ROLES = ('admin', 'viewer')
+MIN_PASSWORD_LENGTH = 4
+MAX_PASSWORD_LENGTH = 256
 ITERATIONS = 600_000
 COOKIE = 'dualsky_session'
 SESSION_SECONDS = 12 * 3600
@@ -28,8 +30,8 @@ def digest(value):
     return hashlib.sha256(value.encode('ascii')).hexdigest()
 
 def password_record(password):
-    if not isinstance(password, str) or not 12 <= len(password) <= 256:
-        raise ValueError('Use a password of 12–256 characters.')
+    if not isinstance(password, str) or not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+        raise ValueError(f'Use a password of {MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters.')
     salt = secrets.token_bytes(32)
     return {'salt': salt.hex(), 'hash': hashlib.pbkdf2_hmac('sha256', password.encode(), salt, ITERATIONS).hex()}
 
@@ -37,7 +39,7 @@ def valid_record(record):
     return isinstance(record, dict) and set(record) == {'hash','salt'} and all(isinstance(record[k], str) and HEX.fullmatch(record[k]) for k in record)
 
 def check_password(record, password):
-    if not isinstance(password, str) or not 12 <= len(password) <= 256:
+    if not isinstance(password, str) or not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
         return False
     value = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(record['salt']), ITERATIONS).hex()
     return hmac.compare_digest(value, record['hash'])

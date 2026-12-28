@@ -39,6 +39,28 @@ class AuthTest(unittest.TestCase):
             b.recover('replacement password 123')
             self.assertFalse(b.metric_allowed('Bearer '+token))
             self.assertIsNone(b.login('admin',PASSWORD,'local',True))
+    def test_password_minimum_all_account_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=Auth(d)
+            with self.assertRaisesRegex(ValueError, '4–256'):
+                a.setup(a.setup_code,'abc','setup')
+            self.assertTrue(a.setup(a.setup_code,'aBc1','setup'))
+            self.assertTrue(a.login('admin','aBc1','admin-login',True))
+            self.assertTrue(a.verify_admin('aBc1','admin-verify'))
+            self.assertIsNone(a.login('admin','abc','admin-login',True))
+            for role in ('admin','viewer'):
+                with self.assertRaises(ValueError):a.set_account(role,'abc')
+                with self.assertRaises(ValueError):a.set_account(role,'x'*257)
+                a.set_account(role,'z9!Q')
+                self.assertTrue(a.login(role,'z9!Q',role+'-changed',True))
+            b=Auth(d)
+            self.assertTrue(b.login('viewer','z9!Q','viewer-reload',True))
+            with self.assertRaises(ValueError):b.recover('abc')
+            b.recover('r4!X')
+            self.assertTrue(b.login('admin','r4!X','recovery',True))
+            self.assertNotIn('viewer',b.credentials)
+            b.set_account('viewer','x'*256)
+            self.assertTrue(b.login('viewer','x'*256,'max-length',True))
     def test_corrupt_store_and_listener_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'admin-auth.json';p.write_text('{}')

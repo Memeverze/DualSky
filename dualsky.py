@@ -27,7 +27,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from admin_auth import Auth, RateLimited, validate_dashboard, listener, valid_host, trusted_client
+from admin_auth import Auth, RateLimited, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, validate_dashboard, listener, valid_host, trusted_client
 from appliance import DashboardSupervisor, instance_guard, snapshot_config, restore_config, runtime_paths
 from release_update import UpdateManager
 from beast import BeastParser, Diversity, Fanout
@@ -1710,7 +1710,7 @@ def main():
             if args.demo:raise ValueError('Offline recovery commands are for the real installation only.')
             with instance_guard(directory):
                 if args.recover_admin:
-                    password=getpass.getpass('New administrator password (12–256 characters): ')
+                    password=getpass.getpass(f'New administrator password ({MIN_PASSWORD_LENGTH}–{MAX_PASSWORD_LENGTH} characters; longer recommended): ')
                     if password!=getpass.getpass('Confirm password: '):raise ValueError('Passwords do not match.')
                     Auth(directory).recover(password)
                     print('Administrator reset. Viewer and monitoring credential revoked. Restart DualSky.')

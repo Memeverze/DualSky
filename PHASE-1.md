@@ -13,8 +13,10 @@ clock, research isolation and RF policy are unchanged.
    retain your decoder selection unless you deliberately want to change it.
 3. Start DualSky locally. Open http://127.0.0.1:8099/ (or your configured
    dashboard port). The first console prints a one-time setup code; enter it
-   in the local WebUI with a strong administrator password of at least 12
-   characters. Do not share the setup code or password.
+   in the local WebUI with a unique administrator password. The next prototype
+   accepts 4–256 characters for both administrator and viewer; a longer,
+   unique password is strongly recommended, especially on LAN/VPN. Do not
+   share the setup code or password.
 4. Verify RX1 remains V3c, RX2 remains V4, merged Beast TCP 30005 and elected
    single-clock MLAT TCP 30035 continue to reach the feeder VM.
 

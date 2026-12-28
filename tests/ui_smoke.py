@@ -48,7 +48,7 @@ def auth_browser_smoke(browser):
                 page.goto(base)
                 page.wait_for_function("() => document.querySelector('#authTitle').textContent === 'Create administrator'",timeout=10000)
                 page.screenshot(path=str(OUT/'admin-first-run.png'))
-                password='fixture password only 123'
+                password='aB9!'
                 page.fill('#setupCode',auth.setup_code);page.fill('#authPassword',password);page.fill('#confirmPassword',password)
                 page.click('#authSubmit')
                 page.locator('#receiverCards .receiver').first.wait_for(timeout=15000)
