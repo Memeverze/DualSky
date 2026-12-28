@@ -1,6 +1,6 @@
-# DualSky 1.4.4 Alpha 1 — Windows installer
+# DualSky 1.4.4 Alpha 2 — Windows installer
 
-Download and run **DualSky-1.4.4-Alpha.1-Setup-x64.exe**. This per-user
+Download and run **DualSky-1.4.4-Alpha.2-Setup-x64.exe**. This per-user
 installer includes the app, embedded 64-bit CPython, new Win32 DualSky1090
 decoder and V4-capable RTL-SDR user-space runtime. No Python setup or manual
 configuration-file editing is needed for a fresh installation.
@@ -21,13 +21,20 @@ Unsigned prerelease. Windows may display a publisher/SmartScreen warning.
 A SHA-256 checksum is attached. Native software is tested without SDR hardware;
 live RF and clock behavior still need validation.
 
-## New in Alpha 1 (Phase 1)
+## New in Alpha 2 — offline transactional updates
+- Separately packaged managed update payload, selected and staged using the canonical GitHub release asset SHA-256.
+- Local explicitly authorized helper verifies Windows Authenticode and an independently trusted signer certificate SHA-256 fingerprint. No unsigned payload is executed. The public prototypes remain unsigned.
+- Verified private backup of the original program and data, interrupted transaction marker, per-file integrity, preflight disk checks, network-only decoder probe and automatic managed-file rollback on failure.
+- Independent recovery runtime and local rollback command; never replaces new live data, existing decoder DLLs or user configuration. No registry/service/shortcut modifications during managed update.
+- Actual publisher signing, unattended service handover and physical SDR/feeder acceptance remain gated. Use Setup-x64.exe for a normal manual upgrade; Update-x64.exe is an extract-only payload for the signed offline helper.
+
+## Retained from Alpha 1 (Phase 1)
 - First-run local administrator setup; authenticated WebUI and API, optional restricted viewer, password recovery, per-session CSRF protection, bounded authentication attempts, explicit session expiry.
 - Direct HTTPS LAN dashboard with certificate validation/configuration helper; remote HTTP and untrusted origins fail closed. The existing Beast listeners are unchanged.
 - Scoped revocable Prometheus bearer token. Existing unauthenticated scrapers need updating.
 - Optional restricted Windows service and process watchdog, graceful shutdown, bounded recovery, single data-directory owner, dashboard listener retry independent of RF.
 - Up to 30 pre-change configuration snapshots and offline validated recovery.
-- Official GitHub release checking with stable/prerelease selection and optional SHA-256-verified installer staging. **No unsigned unattended install or complete binary rollback yet.**
+- Official GitHub release checking with stable/prerelease selection and optional SHA-256-verified installer staging. **No unsigned unattended install.**
 - See PHASE-1.md for migration, service provisioning, TLS/certificate trust, and limitations. Service use on real USB hardware and live feeding still need validation.
 
 ## UI refresh in 1.4.3.1

@@ -9,6 +9,8 @@ on:
       - 'appliance.py'
       - 'service_host.py'
       - 'release_update.py'
+      - 'update_transaction.py'
+      - 'Apply-DualSkyUpdate.ps1'
       - 'dualsky.py'
       - 'web/**'
       - 'tests/**'
@@ -54,7 +56,7 @@ jobs:
         run: ./installer/build.ps1 -OutputDirectory ./installer-dist
       - name: Test fresh install, decoder runtime, upgrade and uninstall
         shell: pwsh
-        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.4-Alpha.1-Setup-x64.exe
+        run: ./installer/smoke.ps1 -Installer ./installer-dist/DualSky-1.4.4-Alpha.2-Setup-x64.exe -UpdateBundle ./installer-dist/DualSky-1.4.4-Alpha.2-Update-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DualSky-Windows-Installer
@@ -116,14 +118,14 @@ jobs:
           set -eu
           cd release
           sha256sum --check SHA256SUMS.txt
-          tag=v1.4.4-alpha.1
+          tag=v1.4.4-alpha.2
           # Never replace a pre-existing release asset or move a tag.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::Release already exists. Refusing to overwrite it."
             exit 1
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title 'DualSky v1.4.4 Alpha 1 — Windows Installer' \
+            --title 'DualSky v1.4.4 Alpha 2 — Windows Installer' \
             --notes-file RELEASE-NOTES.md \
-            DualSky-1.4.4-Alpha.1-Setup-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
+            DualSky-1.4.4-Alpha.2-Setup-x64.exe DualSky-1.4.4-Alpha.2-Update-x64.exe SHA256SUMS.txt DualSky1090-source.zip RTL-SDR-Blog-v1.3.6-source.zip
           gh release view "$tag" --json url,tagName,isPrerelease,assets

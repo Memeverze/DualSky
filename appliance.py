@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from admin_auth import atomic_private
 
 @contextlib.contextmanager
-def instance_guard(directory):
+def instance_guard(directory,allow_update=False):
     """OS-held lock; never delete the lock file (would create a race)."""
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
     with (directory/'instance.lock').open('a+b') as f:
@@ -26,7 +26,10 @@ def instance_guard(directory):
             import fcntl
             try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except OSError:raise RuntimeError('Another DualSky process owns this data directory.') from None
-        try:yield
+        try:
+            if not allow_update and (directory/'update-maintenance.json').exists():
+                raise RuntimeError('Interrupted update requires offline transaction recovery. See PHASE-1.md.')
+            yield
         finally:
             f.seek(0)
             if os.name=='nt':msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)

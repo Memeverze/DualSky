@@ -1,4 +1,4 @@
-DualSky 1.4.4 Alpha 1
+DualSky 1.4.4 Alpha 2
 
 Before upgrading, stop the old DualSky console with Ctrl+C and back up its
 installation folder and data. Choose the existing installation directory in
@@ -17,10 +17,15 @@ services or startup tasks. No separate Python installation is required.
 The experimental features are opt-in; actual RF performance must be
 verified on your physical SDRs.
 
-New in Alpha 1: the real dashboard requires administrator setup on first
+New in v1.4.4: the real dashboard requires administrator setup on first
 launch. Use the console's one-time setup code in the local WebUI. LAN access
 requires direct HTTPS with a trusted certificate. See PHASE-1.md for
 Configure-DualSkyLAN.ps1, optional Windows service/watchdog installation,
 Prometheus monitoring token, configuration recovery and update staging.
 The optional service is not automatically registered by Setup.
 Unsigned releases are never installed automatically.
+
+Alpha 2 includes the Apply-DualSkyUpdate.ps1 offline signed transaction
+and rollback helper. Read PHASE-1.md before use. The published prototypes
+are unsigned; the helper intentionally refuses them. Use Setup-x64.exe
+for a normal upgrade. Do not use Update-x64.exe as a normal installer.

@@ -33,6 +33,31 @@ def version(value):
     core=m.group(1);parts=tuple(map(int,core.split('.')))
     return (*parts,*([0]*(4-len(parts))),STAGE[m.group(2)],int(m.group(3) or 0))
 
+def asset_name(tag,kind='Setup'):
+    m=VERSION_RE.fullmatch(tag) if isinstance(tag,str) else None
+    if not m or kind not in ('Setup','Update'):raise ValueError('Invalid release version or asset type')
+    stage=m.group(2)
+    suffix=('-'+stage.title()+('.'+m.group(3) if m.group(3) else '')) if stage else ''
+    return 'DualSky-'+m.group(1)+suffix+'-'+kind+'-x64.exe'
+
+def validate_asset(asset,kind=None):
+    tag=asset['tag'];name=asset['name']
+    kinds=(kind,) if kind else ('Setup','Update')
+    if name not in [asset_name(tag,k) for k in kinds] or asset['url']!=f'https://github.com/{REPO}/releases/download/{tag}/{name}' or not isinstance(asset.get('sha256'),str) or not re.fullmatch(r'[0-9a-f]{64}',asset['sha256']) or type(asset.get('size')) is not int or not 0<asset['size']<=MAX_INSTALLER:
+        raise ValueError('No verified canonical release asset available.')
+    return asset
+
+def release_asset(rel,tag,kind):
+    name=asset_name(tag,kind)
+    if not isinstance(rel.get('assets'),list):return None
+    matches=[a for a in rel['assets'] if isinstance(a,dict) and a.get('name')==name]
+    if len(matches)!=1:return None
+    a=matches[0];url=f'https://github.com/{REPO}/releases/download/{tag}/{name}'
+    size=a.get('size');sha=a.get('digest')
+    if a.get('browser_download_url')!=url or type(size) is not int or not 0<size<=MAX_INSTALLER:return None
+    match=SHA.fullmatch(sha) if isinstance(sha,str) else None
+    return {'tag':tag,'name':name,'size':size,'sha256':match.group(1) if match else None,'url':url}
+
 def candidate(releases,current,channel):
     if channel not in ('stable','prototype') or version(current) is None:raise ValueError('Invalid update channel/version.')
     if not isinstance(releases,list):raise ValueError('Unexpected GitHub response.')
@@ -43,16 +68,10 @@ def candidate(releases,current,channel):
         if key is None or key<=version(current):continue
         m=VERSION_RE.fullmatch(tag);stage=m.group(2)
         if bool(stage)!=rel['prerelease'] or channel=='stable' and stage is not None:continue
-        suffix=('-'+stage.title()+('.'+m.group(3) if m.group(3) else '')) if stage else ''
-        name='DualSky-'+m.group(1)+suffix+'-Setup-x64.exe'
-        matches=[a for a in (rel.get('assets') or []) if isinstance(a,dict) and a.get('name')==name]
-        if len(matches)!=1:continue
-        asset=matches[0]
-        expected=f'https://github.com/{REPO}/releases/download/{tag}/{name}'
-        size=asset.get('size');sha=asset.get('digest')
-        if asset.get('browser_download_url')!=expected or type(size) is not int or not 0<size<=MAX_INSTALLER:continue
-        match=SHA.fullmatch(sha) if isinstance(sha,str) else None
-        choices.append((key,{'tag':tag,'name':name,'size':size,'sha256':match.group(1) if match else None,'url':expected,
+        asset=release_asset(rel,tag,'Setup')
+        if asset is None:continue
+        update=release_asset(rel,tag,'Update')
+        choices.append((key,{**asset,'transaction_asset':update,
                             'release_url':f'https://github.com/{REPO}/releases/tag/{tag}',
                             'published':str(rel.get('published_at',''))[:40],'changelog':str(rel.get('body',''))[:12000]}))
     return max(choices,key=lambda x:x[0])[1] if choices else None
@@ -85,11 +104,11 @@ class AssetRedirect(HTTPRedirectHandler):
 
 def stage_asset(asset,directory,opener=None):
     # Revalidate caller-supplied metadata before any download.
-    tag=asset['tag'];name=asset['name'];url=f'https://github.com/{REPO}/releases/download/{tag}/{name}'
-    if version(tag) is None or not re.fullmatch(r'DualSky-[A-Za-z0-9.-]+-Setup-x64\.exe',name) or asset['url']!=url or not isinstance(asset['sha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',asset['sha256']) or type(asset['size']) is not int or not 0<asset['size']<=MAX_INSTALLER:
-        raise ValueError('No verified installer asset available.')
+    validate_asset(asset)
+    name=asset['name'];url=asset['url']
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
     filename=directory/name
+    if filename.is_symlink():raise ValueError('Staged file must not be a link')
     if filename.exists() and filename.stat().st_size==asset['size']:
         with filename.open('rb') as f:
             h=hashlib.sha256()
@@ -126,10 +145,15 @@ class UpdateManager:
         except (OSError,ValueError,TypeError):pass
         self.wake=threading.Event();self.wake.set();self.download=False;self.manual_check=False
         self.etag=None;self.cache=[];self.available=None;self.checked=None;self.error=None;self.staged=None;self.busy=False
+    def selected_asset(self):
+        if not self.available:return None
+        update=self.available.get('transaction_asset')
+        return update if update and update['sha256'] else self.available
+
     def info(self):
         with self.lock:
             return {'current':self.current,'settings':dict(self.settings),'available':self.available,'checked':self.checked,'error':self.error,'staged':self.staged,'busy':self.busy,
-                    'automatic_install':False,'install_note':'Verified download only; unsigned packages are never executed automatically.'}
+                    'automatic_install':False,'install_note':'Offline transactional helper requires a trusted publisher signature and explicit local authorization.'}
     def configure(self,settings):
         s={k:settings.get(k) for k in ('channel','auto_download','enabled')}
         if s['channel'] not in ('stable','prototype') or any(type(s[k]) is not bool for k in ('auto_download','enabled')):raise ValueError('Invalid updater settings.')
@@ -140,7 +164,7 @@ class UpdateManager:
         self.wake.set()
     def request(self,download=False):
         with self.lock:
-            if download and (not self.available or not self.available['sha256']):raise ValueError('No verified update available.')
+            if download and (not self.selected_asset() or not self.selected_asset()['sha256']):raise ValueError('No verified update available.')
             self.download=bool(download);self.manual_check=not download
         self.wake.set()
     def loop(self,stop):
@@ -160,9 +184,13 @@ class UpdateManager:
                         self.etag=etag;self.checked=time.time()
                         self.available=candidate(self.cache,self.current,self.settings['channel'])
                         download=self.settings['auto_download']
-                with self.lock:asset=self.available
+                with self.lock:asset=self.selected_asset()
                 if download and asset and asset['sha256'] and not stop.is_set():
                     path=self.stage(asset,self.directory/'update-staging')
+                    # Persist only canonical asset metadata, not API response or
+                    # user locations. The offline helper rechecks digest/signature.
+                    metadata={k:asset[k] for k in ('tag','name','size','sha256','url')}
+                    atomic_private(path.parent/(path.name+'.json'),metadata)
                     with self.lock:self.staged=path.name
             except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException) as e:
                 with self.lock:self.error=str(e)[:250]

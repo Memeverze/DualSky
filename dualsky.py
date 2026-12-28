@@ -50,7 +50,7 @@ from enrichment import registry_load, fetch as fetch_positions, correlate
 from sdr_identity import discover, resolve, validate_identity, key as identity_key, StartupGuard, IdentityUnavailable
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.4-alpha.1"
+VERSION = "1.4.4-alpha.2"
 POLL_TIMEOUT = 1.5
 SECTOR_NAMES = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
 MODELS = ['union', 'primary0', 'primary1']

@@ -1,4 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [Parameter(Mandatory=$true)][string]$UpdateBundle
+)
 $ErrorActionPreference = 'Stop'
 $installerExe = (Resolve-Path -LiteralPath $Installer).Path
 $target = Join-Path $env:RUNNER_TEMP ('DualSky smoke ' + [Guid]::NewGuid().ToString('N'))
@@ -65,6 +68,66 @@ try {
     if ((Get-FileHash -LiteralPath $driver).Hash -ne $driverHash) { throw 'Upgrade replaced existing driver' }
     if ((Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained' -or (Get-Content (Join-Path $target 'aircraft_registry.csv')) -ne 'retained registry') { throw 'Upgrade lost data or registry' }
     Write-Host 'PASS: fresh silent installation, embedded Python, modified Win32 decoder probe, tests, upgrade config/history/registry and DLL retention.'
+    # End-to-end signed update test, using a short-lived, CI-local signing
+    # certificate. The actual release payload remains unsigned and is never
+    # modified for this fixture. No credentials/keys are exported or published.
+    $bundle=(Resolve-Path -LiteralPath $UpdateBundle).Path
+    $stageDir=Join-Path $target 'data/update-staging'
+    $backupRoot=Join-Path $env:RUNNER_TEMP ('DualSky update tests ' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $stageDir | Out-Null
+    $name='DualSky-1.4.4-Alpha.2-Update-x64.exe'
+    $staged=Join-Path $stageDir $name
+    Copy-Item -LiteralPath $bundle -Destination $staged
+    $meta=Join-Path $stageDir "$name.json"
+    function Write-StageMetadata {
+        @{
+            tag='v1.4.4-alpha.2';name=$name;size=(Get-Item -LiteralPath $staged).Length
+            sha256=(Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
+            url="https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.2/$name"
+        } | ConvertTo-Json | Set-Content -LiteralPath $meta -Encoding utf8NoBOM
+    }
+    # Only change the version declaration of the fixture so the signed copy is a
+    # strictly newer release; no real user installation or downgrade bypass.
+    $manager=Join-Path $target 'dualsky.py'
+    $oldCode=(Get-Content -LiteralPath $manager -Raw).Replace('VERSION = "1.4.4-alpha.2"','VERSION = "1.4.4-alpha.1"')
+    Set-Content -LiteralPath $manager -Value $oldCode -Encoding utf8NoBOM
+    $oldHash=(Get-FileHash -LiteralPath $manager).Hash
+    Write-StageMetadata
+    $rejected=$false
+    try { & (Join-Path $target 'Apply-DualSkyUpdate.ps1') -InstallDir $target -DataDir (Join-Path $target 'data') -Config $config -BackupRoot $backupRoot -Manifest $meta -SignerSha256 ('0'*64) -ConfirmMaintenance }
+    catch { $rejected=$true;Write-Host 'PASS: unsigned payload refused at the trust gate.' }
+    if (!$rejected -or (Get-FileHash -LiteralPath $manager).Hash -ne $oldHash) { throw 'Unsigned payload was not refused safely' }
+    $cert=$null;$publicCert=Join-Path $env:RUNNER_TEMP ('dualsky-fixture-'+[Guid]::NewGuid().ToString('N')+'.cer')
+    try {
+        $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=DualSky CI test only '+[Guid]::NewGuid().ToString('N')) -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(1)
+        Export-Certificate -Cert $cert -FilePath $publicCert | Out-Null
+        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+        Import-Certificate -FilePath $publicCert -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+        $signed=Set-AuthenticodeSignature -FilePath $staged -Certificate $cert -HashAlgorithm SHA256
+        if ($signed.Status -ne 'Valid') { throw "CI-local test signature invalid: $($signed.Status)" }
+        $pin=$cert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)
+        Write-StageMetadata
+        $rejected=$false
+        try { & (Join-Path $target 'Apply-DualSkyUpdate.ps1') -InstallDir $target -DataDir (Join-Path $target 'data') -Config $config -BackupRoot $backupRoot -Manifest $meta -SignerSha256 ('0'*64) -ConfirmMaintenance }
+        catch { $rejected=$true;Write-Host 'PASS: valid signature with wrong publisher pin refused.' }
+        if (!$rejected -or (Get-FileHash -LiteralPath $manager).Hash -ne $oldHash) { throw 'Wrong signer pin accepted' }
+        $beforeConfig=(Get-FileHash -LiteralPath $config).Hash
+        & (Join-Path $target 'Apply-DualSkyUpdate.ps1') -InstallDir $target -DataDir (Join-Path $target 'data') -Config $config -BackupRoot $backupRoot -Manifest $meta -SignerSha256 $pin -ConfirmMaintenance
+        $committed=@(Get-ChildItem -LiteralPath $backupRoot -Directory | Where-Object { (Test-Path (Join-Path $_.FullName 'transaction.json')) -and (Get-Content (Join-Path $_.FullName 'transaction.json') -Raw | ConvertFrom-Json).state -eq 'committed' })
+        if ($committed.Count -ne 1) { throw 'Missing committed update transaction' }
+        if (!(Select-String -LiteralPath $manager -SimpleMatch 'VERSION = "1.4.4-alpha.2"') -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Signed transaction failed to preserve program/config/data/driver' }
+        Write-Host 'PASS: dedicated extract-only signed payload, verified backup and no-hardware post-update probe.'
+        $tx=$committed[0].FullName
+        & (Join-Path $tx 'tools/Apply-DualSkyUpdate.ps1') -Mode Rollback -InstallDir $target -DataDir (Join-Path $target 'data') -Transaction $tx -ConfirmMaintenance
+        if ((Get-FileHash -LiteralPath $manager).Hash -ne $oldHash -or (Get-FileHash -LiteralPath $config).Hash -ne $beforeConfig -or (Get-FileHash -LiteralPath $driver).Hash -ne $driverHash -or (Get-Content (Join-Path $target 'data/keep.txt')) -ne 'retained') { throw 'Offline rollback did not preserve original program/data' }
+        Write-Host 'PASS: signed update and byte-exact program rollback on Windows.'
+    } finally {
+        if ($cert) {
+            foreach ($store in @('Root','TrustedPublisher','My')) { Remove-Item -LiteralPath "Cert:\CurrentUser\$store\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+        }
+        Remove-Item -LiteralPath $publicCert -Force -ErrorAction SilentlyContinue
+    }
+
 } finally {
     $uninstaller = Get-ChildItem -LiteralPath $target -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($uninstaller) {

@@ -246,9 +246,9 @@ function renderUpdates(){
  if(!u)return;
  if(!updateReady){updateReady=true;$('updateChannel').value=u.settings.channel;$('updateEnabled').checked=u.settings.enabled;$('updateAutoDownload').checked=u.settings.auto_download}
  statusBadge('updateBadge',u.busy?'CHECKING':u.error?'ERROR':u.staged?'STAGED':u.available?'AVAILABLE':'NOT AVAILABLE',u.error?'bad':u.staged?'ok':u.available?'warn':'');
- $('updateFacts').innerHTML=kv('Installed',u.current)+kv('Available',u.available?.tag||'—')+kv('Last check',u.checked?when(u.checked):'—')+kv('Staged file',u.staged||'—')+(u.error?'<div class="notice">'+esc(u.error)+'</div>':'');
+ $('updateFacts').innerHTML=kv('Installed',u.current)+kv('Available',u.available?.tag||'—')+kv('Transaction package',u.available?.transaction_asset?.sha256?'Available · signature required':'Not offered')+kv('Last check',u.checked?when(u.checked):'—')+kv('Staged file',u.staged||'—')+(u.error?'<div class="notice">'+esc(u.error)+'</div>':'');
  $('updateNotes').textContent=u.available?.changelog||'';
- $('stageUpdate').disabled=u.busy||!u.available?.sha256;
+ $('stageUpdate').disabled=u.busy||!(u.available?.transaction_asset?.sha256||u.available?.sha256);
  $('checkUpdates').disabled=u.busy;
 }
 $('saveUpdateSettings').onclick=async()=>{await action('/api/updates/settings',{channel:$('updateChannel').value,enabled:$('updateEnabled').checked,auto_download:$('updateAutoDownload').checked},'Update settings saved');updateReady=false};

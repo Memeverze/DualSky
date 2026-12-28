@@ -37,6 +37,22 @@ class UpdateTest(unittest.TestCase):
             path=stage_asset(asset,d,Opener(b'installer'));self.assertEqual(path.read_bytes(),b'installer')
             with self.assertRaises(ValueError):stage_asset({**asset,'sha256':None},d,Opener(b'installer'))
             with self.assertRaises(ValueError):stage_asset({**asset,'url':'https://evil.example/s.exe'},d,Opener(b'installer'))
+    def test_transaction_asset_exact_name_and_pin_gate(self):
+        r=rel('v1.4.4-alpha.2')
+        normal=r['assets'][0]
+        update={**normal,'name':normal['name'].replace('-Setup-','-Update-'),
+                'browser_download_url':normal['browser_download_url'].replace('-Setup-','-Update-')}
+        r['assets'].append(update)
+        c=candidate([r],'1.4.4-alpha.1','prototype')
+        self.assertEqual(c['transaction_asset']['name'],update['name'])
+        with tempfile.TemporaryDirectory() as d:
+            path=stage_asset(c['transaction_asset'],d,Opener(b'installer'))
+            self.assertEqual(path.name,update['name'])
+            with self.assertRaises(ValueError):
+                stage_asset({**c['transaction_asset'],'name':'DualSky-1.4.3-Update-x64.exe',
+                             'url':'https://github.com/Memeverze/DualSky/releases/download/v1.4.4-alpha.2/DualSky-1.4.3-Update-x64.exe'},d,Opener(b'installer'))
+        update['browser_download_url']='https://evil.example/update.exe'
+        self.assertIsNone(candidate([r],'1.4.4-alpha.1','prototype')['transaction_asset'])
     def test_no_digest_no_execution(self):
         asset=candidate([rel('v1.4.4-alpha.2',digest=False)],'1.4.4-alpha.1','prototype')
         self.assertIsNone(asset['sha256'])

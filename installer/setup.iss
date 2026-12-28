@@ -8,7 +8,7 @@
 [Setup]
 AppId={{20B5E6E8-1214-44CB-9E0B-1DEF0C0DFB42}
 AppName=DualSky
-AppVersion=1.4.4-alpha.1
+AppVersion=1.4.4-alpha.2
 AppPublisher=Memeverze
 AppPublisherURL=https://github.com/Memeverze/DualSky
 AppSupportURL=https://github.com/Memeverze/DualSky/issues
@@ -24,7 +24,7 @@ AllowNoIcons=yes
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputPath}
-OutputBaseFilename=DualSky-1.4.4-Alpha.1-Setup-x64
+OutputBaseFilename=DualSky-1.4.4-Alpha.2-Setup-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -43,6 +43,7 @@ Source: "{#StageDir}\*.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\INSTALL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\package-manifest.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\config.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#StageDir}\aircraft_registry.csv"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#StageDir}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
